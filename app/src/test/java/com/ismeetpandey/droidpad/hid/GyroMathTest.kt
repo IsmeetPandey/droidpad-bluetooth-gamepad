@@ -1,0 +1,75 @@
+package com.ismeetpandey.droidpad.hid
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import kotlin.math.PI
+
+class GyroMathTest {
+
+    @Test
+    fun computeTiltSteer_appliesDeadzoneAndClampsFullThrow() {
+        // Inside 3 deg deadzone -> 0
+        assertEquals(0f, GyroMath.computeTiltSteer(Math.toRadians(2.0).toFloat()), 1e-4f)
+        assertEquals(0f, GyroMath.computeTiltSteer(Math.toRadians(-2.5).toFloat()), 1e-4f)
+
+        // Halfway between 3 deg and 38 deg -> ~0.5
+        val midRad = Math.toRadians(20.5).toFloat()
+        assertEquals(0.5f, GyroMath.computeTiltSteer(midRad), 1e-3f)
+        assertEquals(-0.5f, GyroMath.computeTiltSteer(-midRad), 1e-3f)
+
+        // Saturated past 38 deg -> +/-1.0
+        assertEquals(1.0f, GyroMath.computeTiltSteer((PI / 2).toFloat()), 1e-4f)
+        assertEquals(-1.0f, GyroMath.computeTiltSteer((-PI / 2).toFloat()), 1e-4f)
+
+        // Non-finite safe
+        assertEquals(0f, GyroMath.computeTiltSteer(Float.NaN), 1e-4f)
+        assertEquals(0f, GyroMath.computeTiltSteer(Float.POSITIVE_INFINITY), 1e-4f)
+    }
+
+    @Test
+    fun remapSensorToDisplay_rotatesAxesAcrossAllFourOrientations() {
+        val (x0, y0) = GyroMath.remapSensorToDisplay(1.0f, 0.5f, 0)
+        assertEquals(1.0f, x0, 1e-5f)
+        assertEquals(0.5f, y0, 1e-5f)
+
+        val (x90, y90) = GyroMath.remapSensorToDisplay(1.0f, 0.5f, 1)
+        assertEquals(-0.5f, x90, 1e-5f)
+        assertEquals(1.0f, y90, 1e-5f)
+
+        val (x180, y180) = GyroMath.remapSensorToDisplay(1.0f, 0.5f, 2)
+        assertEquals(-1.0f, x180, 1e-5f)
+        assertEquals(-0.5f, y180, 1e-5f)
+
+        val (x270, y270) = GyroMath.remapSensorToDisplay(1.0f, 0.5f, 3)
+        assertEquals(0.5f, x270, 1e-5f)
+        assertEquals(-1.0f, y270, 1e-5f)
+
+        val (xn, yn) = GyroMath.remapSensorToDisplay(Float.NaN, 0.5f, 0)
+        assertEquals(0f, xn, 1e-5f)
+        assertEquals(0f, yn, 1e-5f)
+    }
+
+    @Test
+    fun computeGyroAim_scalesClampsAndGuardsNan() {
+        val (ax, ay) = GyroMath.computeGyroAim(1.75f, -3.5f, displayRotation = 0, sensitivity = 1.0f)
+        assertEquals(0.5f, ax, 1e-4f)
+        assertEquals(-1.0f, ay, 1e-4f)
+
+        val (cx, cy) = GyroMath.computeGyroAim(10f, -10f, displayRotation = 0, sensitivity = 2.0f)
+        assertEquals(1.0f, cx, 1e-4f)
+        assertEquals(-1.0f, cy, 1e-4f)
+
+        val (nx, ny) = GyroMath.computeGyroAim(Float.NaN, Float.POSITIVE_INFINITY, displayRotation = 1)
+        assertEquals(0f, nx, 1e-4f)
+        assertEquals(0f, ny, 1e-4f)
+    }
+
+    @Test
+    fun mergeStickAxis_clampsSumAndGuardsNan() {
+        assertEquals(0.8f, GyroMath.mergeStickAxis(0.5f, 0.3f), 1e-5f)
+        assertEquals(1.0f, GyroMath.mergeStickAxis(0.8f, 0.6f), 1e-5f)
+        assertEquals(-1.0f, GyroMath.mergeStickAxis(-0.7f, -0.5f), 1e-5f)
+        assertEquals(0.4f, GyroMath.mergeStickAxis(0.4f, Float.NaN), 1e-5f)
+        assertEquals(0f, GyroMath.mergeStickAxis(Float.NaN, Float.NEGATIVE_INFINITY), 1e-5f)
+    }
+}

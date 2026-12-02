@@ -1,0 +1,70 @@
+package com.ismeetpandey.droidpad.hid
+
+import kotlin.math.abs
+
+/**
+ * Pure Kotlin sensor fusion helpers for Tilt Steering and Gyro Aiming across Android display rotations.
+ */
+object GyroMath {
+
+    /**
+     * Remaps sensor-frame `(rawX, rawY)` into landscape/portrait display coordinates
+     * matching `Surface.ROTATION_0` (0), `ROTATION_90` (1), `ROTATION_180` (2), `ROTATION_270` (3).
+     */
+    fun remapSensorToDisplay(rawX: Float, rawY: Float, displayRotation: Int): Pair<Float, Float> {
+        if (!rawX.isFinite() || !rawY.isFinite()) return 0f to 0f
+        return when (displayRotation and 3) {
+            1 -> -rawY to rawX
+            2 -> -rawX to -rawY
+            3 -> rawY to -rawX
+            else -> rawX to rawY
+        }
+    }
+
+    /**
+     * Maps a recentered steering roll angle in radians into `-1f..1f` Left Stick X with linear deadzone.
+     */
+    fun computeTiltSteer(
+        rollDeltaRad: Float,
+        maxTiltDeg: Float = 38f,
+        deadzoneDeg: Float = 3f
+    ): Float {
+        if (!rollDeltaRad.isFinite() || !maxTiltDeg.isFinite() || !deadzoneDeg.isFinite()) return 0f
+        val maxDeg = maxTiltDeg.coerceAtLeast(5f)
+        val dzDeg = deadzoneDeg.coerceIn(0f, maxDeg - 1f)
+        val deg = Math.toDegrees(rollDeltaRad.toDouble()).toFloat()
+        val absDeg = abs(deg)
+        if (absDeg <= dzDeg) return 0f
+        val norm = ((absDeg - dzDeg) / (maxDeg - dzDeg)).coerceIn(0f, 1f)
+        return if (deg < 0f) -norm else norm
+    }
+
+    /**
+     * Maps angular velocity (`rad/s`) into right-stick camera aim offsets (`-1f..1f`).
+     */
+    fun computeGyroAim(
+        gyroXRadPerSec: Float,
+        gyroYRadPerSec: Float,
+        displayRotation: Int,
+        sensitivity: Float = 1.0f
+    ): Pair<Float, Float> {
+        if (!gyroXRadPerSec.isFinite() || !gyroYRadPerSec.isFinite() || !sensitivity.isFinite()) {
+            return 0f to 0f
+        }
+        val (rx, ry) = remapSensorToDisplay(gyroXRadPerSec, gyroYRadPerSec, displayRotation)
+        val sens = sensitivity.coerceIn(0.25f, 3.0f)
+        val refRadPerSec = 3.5f
+        val outX = ((rx / refRadPerSec) * sens).coerceIn(-1f, 1f)
+        val outY = ((ry / refRadPerSec) * sens).coerceIn(-1f, 1f)
+        return (if (outX.isFinite()) outX else 0f) to (if (outY.isFinite()) outY else 0f)
+    }
+
+    /**
+     * Combines touch stick deflection and gyro contribution cleanly within `-1f..1f`.
+     */
+    fun mergeStickAxis(touchAxis: Float, gyroAxis: Float): Float {
+        val t = if (touchAxis.isFinite()) touchAxis else 0f
+        val g = if (gyroAxis.isFinite()) gyroAxis else 0f
+        return (t + g).coerceIn(-1f, 1f)
+    }
+}

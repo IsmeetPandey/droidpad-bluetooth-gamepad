@@ -18,3 +18,9 @@ Thumbs.db
 
 keystore.properties
 docs/superpowers/
+.pytest_cache/
+__pycache__/
+*.pyc
+pc-receiver/build/
+pc-receiver/dist/
+pc-receiver/.venv/
