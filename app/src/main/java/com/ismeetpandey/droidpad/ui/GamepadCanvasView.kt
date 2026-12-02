@@ -8,14 +8,22 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
+import com.ismeetpandey.droidpad.hid.ControlLayout
 import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.GamepadButtons
 import com.ismeetpandey.droidpad.hid.GamepadState
+import com.ismeetpandey.droidpad.hid.GyroMath
+import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.HidDescriptors
 import com.ismeetpandey.droidpad.hid.InputMath
+import com.ismeetpandey.droidpad.hid.TransportMode
+import com.ismeetpandey.droidpad.wifi.WifiConnectionState
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -24,7 +32,22 @@ class GamepadCanvasView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    private enum class ZoneType { LEFT_STICK, RIGHT_STICK, DPAD, BUTTON, EXIT_HUD }
+    private companion object {
+        const val MAX_POINTERS = 16
+
+        const val ZONE_NONE = 0
+        const val ZONE_LEFT_STICK = 1
+        const val ZONE_RIGHT_STICK = 2
+        const val ZONE_DPAD = 3
+        const val ZONE_BUTTON = 4
+        const val ZONE_ANALOG_LEFT = 5
+        const val ZONE_ANALOG_RIGHT = 6
+        const val ZONE_STEERING_WHEEL = 7
+        const val ZONE_HUD_CONN = 8
+        const val ZONE_HUD_GYRO = 9
+        const val ZONE_HUD_GYRO_RECENTER = 10
+        const val ZONE_HUD_SETTINGS = 11
+    }
 
     private data class ButtonControl(
         val bit: Int,
@@ -34,31 +57,82 @@ class GamepadCanvasView @JvmOverloads constructor(
         val colorProvider: (ControllerProfile) -> Int
     )
 
-    private data class PointerTarget(
-        val zone: ZoneType,
-        val buttonBit: Int = -1
-    )
-
     var onStateChanged: ((GamepadState) -> Unit)? = null
     var onHapticTick: (() -> Unit)? = null
     var onExitRequested: (() -> Unit)? = null
+    var onConnectionHudClicked: (() -> Unit)? = null
+    var onGyroCycleRequested: (() -> Unit)? = null
+    var onGyroRecenterRequested: (() -> Unit)? = null
+    var onSettingsRequested: (() -> Unit)? = null
 
     private var profile: ControllerProfile = ControllerProfile.UNIVERSAL_XBOX
+    private var controlLayout: ControlLayout = ControlLayout.PRO_STANDARD
+    private var gyroMode: GyroMode = GyroMode.OFF
+    private var floatingSticksEnabled: Boolean = true
     private var deadzone: Float = 0.12f
     private var snapshot: HidServiceSnapshot = HidServiceSnapshot()
 
-    private val activePointers = mutableMapOf<Int, PointerTarget>()
-    private var leftStickCenterX = 0f
-    private var leftStickCenterY = 0f
-    private var rightStickCenterX = 0f
-    private var rightStickCenterY = 0f
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(12f)
+
+    // Pre-allocated parallel pointer tracking arrays (zero allocations in onTouchEvent)
+    private val pointerIds = IntArray(MAX_POINTERS) { -1 }
+    private val pointerZones = IntArray(MAX_POINTERS) { ZONE_NONE }
+    private val pointerBits = IntArray(MAX_POINTERS) { -1 }
+    private val pointerDownX = FloatArray(MAX_POINTERS)
+    private val pointerDownY = FloatArray(MAX_POINTERS)
+    private val pointerMovedBeyondSlop = BooleanArray(MAX_POINTERS)
+
+    // Hit-test scratch outputs (zero allocations)
+    private var hitZone = ZONE_NONE
+    private var hitBit = -1
+
+    // Normalize-circle scratch outputs (zero allocations)
+    private var normOutX = 0f
+    private var normOutY = 0f
+
+    // Layout geometry
+    private var unitSize = 60f
+    private var hasLeftStick = true
+    private var hasRightStick = true
+    private var hasDpad = true
+    private var hasSteeringWheel = false
+    private var isTallPedalMode = false
+
+    private var restLeftCenterX = 0f
+    private var restLeftCenterY = 0f
+    private var activeLeftAnchorX = 0f
+    private var activeLeftAnchorY = 0f
+
+    private var restRightCenterX = 0f
+    private var restRightCenterY = 0f
+    private var activeRightAnchorX = 0f
+    private var activeRightAnchorY = 0f
+
     private var stickOuterRadius = 110f
     private var stickKnobRadius = 46f
+
+    private val leftStickZoneRect = RectF()
+    private val rightStickZoneRect = RectF()
 
     private var dpadCenterX = 0f
     private var dpadCenterY = 0f
     private var dpadRadius = 96f
 
+    private var wheelCenterX = 0f
+    private var wheelCenterY = 0f
+    private var wheelRadius = 150f
+
+    private val leftTriggerRect = RectF()
+    private val rightTriggerRect = RectF()
+
+    private val hudConnRect = RectF()
+    private val hudGyroRect = RectF()
+    private val hudGyroRecenterRect = RectF()
+    private val hudSettingsRect = RectF()
+
+    private val buttons = ArrayList<ButtonControl>(16)
+
+    // Touch input state
     private var leftStickX = 0f
     private var leftStickY = 0f
     private var rightStickX = 0f
@@ -66,12 +140,33 @@ class GamepadCanvasView @JvmOverloads constructor(
     private var dpadDx = 0f
     private var dpadDy = 0f
     private var currentHat = HidDescriptors.HAT_NEUTRAL
-    private var buttonsMask = 0
-    private var leftTrigger = 0f
-    private var rightTrigger = 0f
+    private var touchButtonsMask = 0
+    private var touchLeftTrigger = 0f
+    private var touchRightTrigger = 0f
 
-    private val hudBackRect = RectF()
-    private val buttons = mutableListOf<ButtonControl>()
+    // External (gyro + volume key) input state
+    private var extGyroLeftX = 0f
+    private var extGyroRightX = 0f
+    private var extGyroRightY = 0f
+    private var extKeyButtonsMask = 0
+    private var extKeyLeftTrigger = 0f
+    private var extKeyRightTrigger = 0f
+
+    // Last emitted state cache to avoid redundant allocations / reports
+    private var hasEmittedOnce = false
+    private var lastEmittedButtons = 0
+    private var lastEmittedHat = HidDescriptors.HAT_NEUTRAL
+    private var lastEmittedLeftX = 0f
+    private var lastEmittedLeftY = 0f
+    private var lastEmittedRightX = 0f
+    private var lastEmittedRightY = 0f
+    private var lastEmittedLeftTrig = 0f
+    private var lastEmittedRightTrig = 0f
+
+    // Pre-allocated drawing objects (zero allocations in onDraw)
+    private val tempRect = RectF()
+    private val hudTextSb = StringBuilder(96)
+    private val triggerTextSb = StringBuilder(24)
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF07090F.toInt() }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -85,22 +180,75 @@ class GamepadCanvasView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
+    private val stickZoneHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x1A38BDF8
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
     private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1F2937.toInt() }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFE6EDF7.toInt()
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
+    private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF8B9BB4.toInt()
+        textAlign = Paint.Align.CENTER
+    }
     private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC101521.toInt() }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFE6EDF7.toInt()
         textAlign = Paint.Align.LEFT
     }
+    private val hudCenterTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFE6EDF7.toInt()
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dpadActivePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wheelSpokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF334155.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val wheelMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF00E5FF.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
 
     fun setProfile(newProfile: ControllerProfile) {
         profile = newProfile
+        invalidate()
+    }
+
+    fun setLayout(newLayout: ControlLayout) {
+        if (controlLayout == newLayout) return
+        controlLayout = newLayout
+        clearAllPointers()
+        resetTouchInputs()
+        if (width > 0 && height > 0) {
+            buildGeometryForLayout(width, height)
+        }
+        emitStateIfChanged(force = true)
+        invalidate()
+    }
+
+    fun setFloatingSticksEnabled(enabled: Boolean) {
+        floatingSticksEnabled = enabled
+        if (!enabled) {
+            activeLeftAnchorX = restLeftCenterX
+            activeLeftAnchorY = restLeftCenterY
+            activeRightAnchorX = restRightCenterX
+            activeRightAnchorY = restRightCenterY
+        }
+        invalidate()
+    }
+
+    fun setGyroMode(mode: GyroMode) {
+        if (gyroMode == mode) return
+        gyroMode = mode
         invalidate()
     }
 
@@ -115,163 +263,460 @@ class GamepadCanvasView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setExternalInputs(
+        gyroLeftX: Float,
+        gyroRightX: Float,
+        gyroRightY: Float,
+        keyButtonsMask: Int,
+        keyLeftTrigger: Float,
+        keyRightTrigger: Float
+    ) {
+        extGyroLeftX = if (gyroLeftX.isFinite()) gyroLeftX.coerceIn(-1f, 1f) else 0f
+        extGyroRightX = if (gyroRightX.isFinite()) gyroRightX.coerceIn(-1f, 1f) else 0f
+        extGyroRightY = if (gyroRightY.isFinite()) gyroRightY.coerceIn(-1f, 1f) else 0f
+        extKeyButtonsMask = keyButtonsMask
+        extKeyLeftTrigger = if (keyLeftTrigger.isFinite()) keyLeftTrigger.coerceIn(0f, 1f) else 0f
+        extKeyRightTrigger = if (keyRightTrigger.isFinite()) keyRightTrigger.coerceIn(0f, 1f) else 0f
+        emitStateIfChanged(force = false)
+        invalidate()
+    }
+
+    fun resetAllInputsAndNotify() {
+        clearAllPointers()
+        resetTouchInputs()
+        extGyroLeftX = 0f
+        extGyroRightX = 0f
+        extGyroRightY = 0f
+        extKeyButtonsMask = 0
+        extKeyLeftTrigger = 0f
+        extKeyRightTrigger = 0f
+        activeLeftAnchorX = restLeftCenterX
+        activeLeftAnchorY = restLeftCenterY
+        activeRightAnchorX = restRightCenterX
+        activeRightAnchorY = restRightCenterY
+        emitStateIfChanged(force = true)
+        invalidate()
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
+        buildGeometryForLayout(w, h)
+    }
 
-        val unit = min(w / 16f, h / 9f)
-        stickOuterRadius = unit * 1.65f
-        stickKnobRadius = unit * 0.68f
-        dpadRadius = unit * 1.45f
-
-        leftStickCenterX = w * 0.16f
-        leftStickCenterY = h * 0.63f
-
-        dpadCenterX = w * 0.36f
-        dpadCenterY = h * 0.72f
-
-        rightStickCenterX = w * 0.64f
-        rightStickCenterY = h * 0.72f
-
-        val faceCenterX = w * 0.84f
-        val faceCenterY = h * 0.60f
-        val faceOffset = unit * 1.18f
-        val faceBtnR = unit * 0.62f
+    private fun buildGeometryForLayout(w: Int, h: Int) {
+        val wf = w.toFloat()
+        val hf = h.toFloat()
+        val unit = min(wf / 16f, hf / 9f)
+        unitSize = unit
 
         buttons.clear()
 
-        // Shoulder triggers & bumpers
-        val trigW = unit * 2.1f
-        val trigH = unit * 0.78f
-        val bumpH = unit * 0.72f
-        buttons += ButtonControl(
-            GamepadButtons.BIT_L2,
-            RectF(w * 0.04f, unit * 0.35f, w * 0.04f + trigW, unit * 0.35f + trigH),
-            false,
-            { it.l2Label },
-            { it.secondaryColorHex }
+        // Top HUD Pills (3 pills centered between shoulder triggers)
+        val topMargin = unit * 0.26f
+        val hudH = unit * 0.76f
+        val trigMarginX = wf * 0.04f
+        val trigW = unit * 2.15f
+
+        val hudSpanLeft = max(wf * 0.20f, trigMarginX + trigW + unit * 0.22f)
+        val hudSpanRight = min(wf * 0.80f, wf - trigMarginX - trigW - unit * 0.22f)
+        val hudGap = unit * 0.16f
+        val hudAvail = (hudSpanRight - hudSpanLeft - hudGap * 2f).coerceAtLeast(unit * 5.4f)
+        val connW = hudAvail * 0.49f
+        val gyroW = hudAvail * 0.30f
+        val settingsW = hudAvail - connW - gyroW
+
+        val startX = (wf - (connW + gyroW + settingsW + hudGap * 2f)) * 0.5f
+        hudConnRect.set(startX, topMargin, startX + connW, topMargin + hudH)
+        hudGyroRect.set(hudConnRect.right + hudGap, topMargin, hudConnRect.right + hudGap + gyroW, topMargin + hudH)
+        hudGyroRecenterRect.set(
+            hudGyroRect.right - hudH * 0.95f,
+            hudGyroRect.top,
+            hudGyroRect.right,
+            hudGyroRect.bottom
         )
-        buttons += ButtonControl(
-            GamepadButtons.BIT_L1,
-            RectF(w * 0.04f, unit * 1.25f, w * 0.04f + trigW, unit * 1.25f + bumpH),
-            false,
-            { it.l1Label },
-            { it.accentColorHex }
+        hudSettingsRect.set(
+            hudGyroRect.right + hudGap,
+            topMargin,
+            hudGyroRect.right + hudGap + settingsW,
+            topMargin + hudH
         )
-        buttons += ButtonControl(
-            GamepadButtons.BIT_R2,
-            RectF(w * 0.96f - trigW, unit * 0.35f, w * 0.96f, unit * 0.35f + trigH),
-            false,
-            { it.r2Label },
-            { it.secondaryColorHex }
+
+        // Center Select / Home / Start pill row
+        val sysW = unit * 1.32f
+        val sysH = unit * 0.60f
+        val sysY = topMargin + hudH + unit * 0.28f
+        addRectButton(GamepadButtons.BIT_SELECT, wf * 0.50f - sysW * 1.75f, sysY, wf * 0.50f - sysW * 0.75f, sysY + sysH, { it.selectLabel }, { it.secondaryColorHex })
+        addRectButton(GamepadButtons.BIT_HOME, wf * 0.50f - sysW * 0.50f, sysY, wf * 0.50f + sysW * 0.50f, sysY + sysH, { it.homeLabel }, { it.accentColorHex })
+        addRectButton(GamepadButtons.BIT_START, wf * 0.50f + sysW * 0.75f, sysY, wf * 0.50f + sysW * 1.75f, sysY + sysH, { it.startLabel }, { it.secondaryColorHex })
+
+        when (controlLayout) {
+            ControlLayout.PRO_STANDARD -> buildProStandardLayout(wf, hf, unit, topMargin, trigMarginX, trigW)
+            ControlLayout.RACING_WHEEL -> buildRacingWheelLayout(wf, hf, unit, topMargin, trigMarginX, trigW)
+            ControlLayout.ARCADE_FIGHTER -> buildArcadeFighterLayout(wf, hf, unit, topMargin, trigMarginX, trigW)
+        }
+
+        activeLeftAnchorX = restLeftCenterX
+        activeLeftAnchorY = restLeftCenterY
+        activeRightAnchorX = restRightCenterX
+        activeRightAnchorY = restRightCenterY
+    }
+
+    private fun buildProStandardLayout(
+        wf: Float,
+        hf: Float,
+        unit: Float,
+        topMargin: Float,
+        trigMarginX: Float,
+        trigW: Float
+    ) {
+        hasLeftStick = true
+        hasRightStick = true
+        hasDpad = true
+        hasSteeringWheel = false
+        isTallPedalMode = false
+
+        stickOuterRadius = unit * 1.62f
+        stickKnobRadius = unit * 0.66f
+        dpadRadius = unit * 1.40f
+
+        restLeftCenterX = wf * 0.16f
+        restLeftCenterY = hf * 0.63f
+
+        dpadCenterX = wf * 0.355f
+        dpadCenterY = hf * 0.73f
+
+        restRightCenterX = wf * 0.64f
+        restRightCenterY = hf * 0.73f
+
+        val faceCenterX = wf * 0.845f
+        val faceCenterY = hf * 0.61f
+        val faceOffset = unit * 1.16f
+        val faceBtnR = unit * 0.60f
+
+        // Analog L2 / R2 bars + digital L1 / R1 bumpers
+        val trigH = unit * 0.94f
+        val bumpH = unit * 0.68f
+        val bumpY = topMargin + trigH + unit * 0.16f
+        leftTriggerRect.set(trigMarginX, topMargin, trigMarginX + trigW, topMargin + trigH)
+        rightTriggerRect.set(wf - trigMarginX - trigW, topMargin, wf - trigMarginX, topMargin + trigH)
+
+        addRectButton(GamepadButtons.BIT_L1, trigMarginX, bumpY, trigMarginX + trigW, bumpY + bumpH, { it.l1Label }, { it.accentColorHex })
+        addRectButton(GamepadButtons.BIT_R1, wf - trigMarginX - trigW, bumpY, wf - trigMarginX, bumpY + bumpH, { it.r1Label }, { it.accentColorHex })
+
+        // Extended floating stick quadrants
+        leftStickZoneRect.set(
+            unit * 0.25f,
+            bumpY + bumpH + unit * 0.20f,
+            dpadCenterX - dpadRadius * 0.92f,
+            hf - unit * 0.25f
         )
-        buttons += ButtonControl(
-            GamepadButtons.BIT_R1,
-            RectF(w * 0.96f - trigW, unit * 1.25f, w * 0.96f, unit * 1.25f + bumpH),
-            false,
-            { it.r1Label },
-            { it.accentColorHex }
+        rightStickZoneRect.set(
+            dpadCenterX + dpadRadius * 1.05f,
+            hf * 0.38f,
+            faceCenterX - faceOffset - faceBtnR * 0.55f,
+            hf - unit * 0.25f
         )
 
         // Face buttons diamond
-        fun addFace(
-            bit: Int,
-            cx: Float,
-            cy: Float,
-            radius: Float,
-            label: (ControllerProfile) -> String,
-            color: (ControllerProfile) -> Int
-        ) {
-            buttons += ButtonControl(
+        addRoundButton(GamepadButtons.BIT_SOUTH, faceCenterX, faceCenterY + faceOffset, faceBtnR, { it.southLabel }, { it.accentColorHex })
+        addRoundButton(GamepadButtons.BIT_EAST, faceCenterX + faceOffset, faceCenterY, faceBtnR, { it.eastLabel }, { 0xFFEF4444.toInt() })
+        addRoundButton(GamepadButtons.BIT_WEST, faceCenterX - faceOffset, faceCenterY, faceBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
+        addRoundButton(GamepadButtons.BIT_NORTH, faceCenterX, faceCenterY - faceOffset, faceBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
+
+        // L3 & R3 buttons above inner stick rims
+        val thumbR = unit * 0.43f
+        addRoundButton(GamepadButtons.BIT_L3, restLeftCenterX + stickOuterRadius * 0.95f, restLeftCenterY - stickOuterRadius * 0.95f, thumbR, { "L3" }, { it.secondaryColorHex })
+        addRoundButton(GamepadButtons.BIT_R3, restRightCenterX - stickOuterRadius * 0.95f, restRightCenterY - stickOuterRadius * 0.95f, thumbR, { "R3" }, { it.secondaryColorHex })
+    }
+
+    private fun buildRacingWheelLayout(
+        wf: Float,
+        hf: Float,
+        unit: Float,
+        topMargin: Float,
+        trigMarginX: Float,
+        trigW: Float
+    ) {
+        hasLeftStick = false
+        hasRightStick = false
+        hasDpad = false
+        hasSteeringWheel = true
+        isTallPedalMode = true
+
+        wheelCenterX = wf * 0.20f
+        wheelCenterY = hf * 0.62f
+        wheelRadius = unit * 2.40f
+
+        // L1 / R1 paddle shifters
+        val paddleY = topMargin + unit * 0.15f
+        val paddleH = unit * 0.85f
+        addRectButton(GamepadButtons.BIT_L1, trigMarginX, paddleY, trigMarginX + trigW, paddleY + paddleH, { it.l1Label }, { it.accentColorHex })
+        addRectButton(GamepadButtons.BIT_R1, wf - trigMarginX - trigW, paddleY, wf - trigMarginX, paddleY + paddleH, { it.r1Label }, { it.accentColorHex })
+
+        // Tall vertical Brake (L2) and Throttle (R2) analog slide gauges
+        val pedalW = unit * 1.45f
+        val pedalH = unit * 3.25f
+        val pedalTop = hf * 0.56f - pedalH * 0.45f
+        val r2Right = wf - trigMarginX
+        val l2Right = r2Right - pedalW - unit * 0.45f
+        leftTriggerRect.set(l2Right - pedalW, pedalTop, l2Right, pedalTop + pedalH)
+        rightTriggerRect.set(r2Right - pedalW, pedalTop, r2Right, pedalTop + pedalH)
+
+        // Compact A/B/X/Y diamond in center-right
+        val faceCenterX = wf * 0.53f
+        val faceCenterY = hf * 0.64f
+        val faceOffset = unit * 0.98f
+        val faceBtnR = unit * 0.52f
+        addRoundButton(GamepadButtons.BIT_SOUTH, faceCenterX, faceCenterY + faceOffset, faceBtnR, { it.southLabel }, { it.accentColorHex })
+        addRoundButton(GamepadButtons.BIT_EAST, faceCenterX + faceOffset, faceCenterY, faceBtnR, { it.eastLabel }, { 0xFFEF4444.toInt() })
+        addRoundButton(GamepadButtons.BIT_WEST, faceCenterX - faceOffset, faceCenterY, faceBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
+        addRoundButton(GamepadButtons.BIT_NORTH, faceCenterX, faceCenterY - faceOffset, faceBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
+    }
+
+    private fun buildArcadeFighterLayout(
+        wf: Float,
+        hf: Float,
+        unit: Float,
+        topMargin: Float,
+        trigMarginX: Float,
+        trigW: Float
+    ) {
+        hasLeftStick = false
+        hasRightStick = false
+        hasDpad = true
+        hasSteeringWheel = false
+        isTallPedalMode = false
+
+        // Oversized 8-way fight D-pad on left
+        dpadCenterX = wf * 0.22f
+        dpadCenterY = hf * 0.62f
+        dpadRadius = unit * 2.10f
+
+        // Analog L2 / R2 bars in upper corners
+        val trigH = unit * 0.95f
+        leftTriggerRect.set(trigMarginX, topMargin, trigMarginX + trigW, topMargin + trigH)
+        rightTriggerRect.set(wf - trigMarginX - trigW, topMargin, wf - trigMarginX, topMargin + trigH)
+
+        // 6-button 2x3 fight grid on right (Top: X, Y, RB | Bottom: A, B, LB)
+        val colSpacing = unit * 1.82f
+        val rowSpacing = unit * 1.92f
+        val gridRightCenter = wf * 0.87f
+        val col1X = gridRightCenter - colSpacing * 2f
+        val col2X = gridRightCenter - colSpacing
+        val col3X = gridRightCenter
+        val row1Y = hf * 0.50f
+        val row2Y = row1Y + rowSpacing
+        val fightBtnR = unit * 0.74f
+
+        addRoundButton(GamepadButtons.BIT_WEST, col1X, row1Y, fightBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
+        addRoundButton(GamepadButtons.BIT_NORTH, col2X, row1Y, fightBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
+        addRoundButton(GamepadButtons.BIT_R1, col3X, row1Y, fightBtnR, { it.r1Label }, { it.accentColorHex })
+
+        addRoundButton(GamepadButtons.BIT_SOUTH, col1X, row2Y, fightBtnR, { it.southLabel }, { it.accentColorHex })
+        addRoundButton(GamepadButtons.BIT_EAST, col2X, row2Y, fightBtnR, { it.eastLabel }, { 0xFFEF4444.toInt() })
+        addRoundButton(GamepadButtons.BIT_L1, col3X, row2Y, fightBtnR, { it.l1Label }, { it.secondaryColorHex })
+    }
+
+    private fun addRectButton(
+        bit: Int,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        labelProvider: (ControllerProfile) -> String,
+        colorProvider: (ControllerProfile) -> Int
+    ) {
+        buttons.add(ButtonControl(bit, RectF(left, top, right, bottom), false, labelProvider, colorProvider))
+    }
+
+    private fun addRoundButton(
+        bit: Int,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        labelProvider: (ControllerProfile) -> String,
+        colorProvider: (ControllerProfile) -> Int
+    ) {
+        buttons.add(
+            ButtonControl(
                 bit,
                 RectF(cx - radius, cy - radius, cx + radius, cy + radius),
                 true,
-                label,
-                color
+                labelProvider,
+                colorProvider
             )
-        }
-        addFace(GamepadButtons.BIT_SOUTH, faceCenterX, faceCenterY + faceOffset, faceBtnR, { it.southLabel }, { it.accentColorHex })
-        addFace(GamepadButtons.BIT_EAST, faceCenterX + faceOffset, faceCenterY, faceBtnR, { it.eastLabel }, { 0xFFEF4444.toInt() })
-        addFace(GamepadButtons.BIT_WEST, faceCenterX - faceOffset, faceCenterY, faceBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
-        addFace(GamepadButtons.BIT_NORTH, faceCenterX, faceCenterY - faceOffset, faceBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
-
-        // Center Select / Home / Start pill row
-        val sysW = unit * 1.35f
-        val sysH = unit * 0.65f
-        val sysY = h * 0.34f
-        buttons += ButtonControl(
-            GamepadButtons.BIT_SELECT,
-            RectF(w * 0.50f - sysW * 1.8f, sysY, w * 0.50f - sysW * 0.8f, sysY + sysH),
-            false,
-            { it.selectLabel },
-            { it.secondaryColorHex }
         )
-        buttons += ButtonControl(
-            GamepadButtons.BIT_HOME,
-            RectF(w * 0.50f - sysW * 0.5f, sysY, w * 0.50f + sysW * 0.5f, sysY + sysH),
-            false,
-            { it.homeLabel },
-            { it.accentColorHex }
-        )
-        buttons += ButtonControl(
-            GamepadButtons.BIT_START,
-            RectF(w * 0.50f + sysW * 0.8f, sysY, w * 0.50f + sysW * 1.8f, sysY + sysH),
-            false,
-            { it.startLabel },
-            { it.secondaryColorHex }
-        )
-
-        // L3 & R3 buttons above inner stick rims
-        val thumbR = unit * 0.44f
-        addFace(GamepadButtons.BIT_L3, leftStickCenterX + stickOuterRadius * 0.95f, leftStickCenterY - stickOuterRadius * 0.95f, thumbR, { "L3" }, { it.secondaryColorHex })
-        addFace(GamepadButtons.BIT_R3, rightStickCenterX - stickOuterRadius * 0.95f, rightStickCenterY - stickOuterRadius * 0.95f, thumbR, { "R3" }, { it.secondaryColorHex })
-
-        // Top-center HUD Back pill
-        val hudW = min(w * 0.54f, unit * 7.2f)
-        val hudH = unit * 0.76f
-        hudBackRect.set(w * 0.50f - hudW * 0.5f, unit * 0.32f, w * 0.50f + hudW * 0.5f, unit * 0.32f + hudH)
     }
 
     override fun onDraw(canvas: Canvas) {
         if (width <= 0 || height <= 0) return
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
         drawHud(canvas)
-        drawStick(canvas, leftStickCenterX, leftStickCenterY, leftStickX, leftStickY)
-        drawStick(canvas, rightStickCenterX, rightStickCenterY, rightStickX, rightStickY)
-        drawDpad(canvas)
-        drawButtons(canvas)
+
+        val mergedLeftX = GyroMath.mergeStickAxis(leftStickX, extGyroLeftX)
+        val mergedRightX = GyroMath.mergeStickAxis(rightStickX, extGyroRightX)
+        val mergedRightY = GyroMath.mergeStickAxis(rightStickY, extGyroRightY)
+        val mergedLeftTrig = max(touchLeftTrigger, extKeyLeftTrigger)
+        val mergedRightTrig = max(touchRightTrigger, extKeyRightTrigger)
+        var mergedButtons = touchButtonsMask or extKeyButtonsMask
+        if (mergedLeftTrig >= 0.5f) mergedButtons = mergedButtons or (1 shl GamepadButtons.BIT_L2)
+        if (mergedRightTrig >= 0.5f) mergedButtons = mergedButtons or (1 shl GamepadButtons.BIT_R2)
+
+        if (hasLeftStick) {
+            if (floatingSticksEnabled) {
+                canvas.drawRoundRect(leftStickZoneRect, 24f, 24f, stickZoneHintPaint)
+            }
+            drawStick(canvas, activeLeftAnchorX, activeLeftAnchorY, mergedLeftX, leftStickY)
+        }
+        if (hasRightStick) {
+            if (floatingSticksEnabled) {
+                canvas.drawRoundRect(rightStickZoneRect, 24f, 24f, stickZoneHintPaint)
+            }
+            drawStick(canvas, activeRightAnchorX, activeRightAnchorY, mergedRightX, mergedRightY)
+        }
+        if (hasSteeringWheel) {
+            drawSteeringWheel(canvas, mergedLeftX)
+        }
+        if (hasDpad) {
+            drawDpad(canvas)
+        }
+
+        drawAnalogTrigger(
+            canvas,
+            leftTriggerRect,
+            mergedLeftTrig,
+            profile.l2Label,
+            if (isTallPedalMode) "BRAKE" else null,
+            profile.secondaryColorHex
+        )
+        drawAnalogTrigger(
+            canvas,
+            rightTriggerRect,
+            mergedRightTrig,
+            profile.r2Label,
+            if (isTallPedalMode) "GAS" else null,
+            profile.accentColorHex
+        )
+        drawButtons(canvas, mergedButtons)
     }
 
     private fun drawHud(canvas: Canvas) {
-        canvas.drawRoundRect(hudBackRect, 22f, 22f, hudPaint)
+        // 1) Left Pill: Connection Status
+        canvas.drawRoundRect(hudConnRect, 20f, 20f, hudPaint)
+        ringPaint.strokeWidth = 3f
         ringPaint.color = 0xFF243049.toInt()
-        canvas.drawRoundRect(hudBackRect, 22f, 22f, ringPaint)
+        canvas.drawRoundRect(hudConnRect, 20f, 20f, ringPaint)
 
-        dotPaint.color = when (snapshot.state) {
-            HidConnectionState.CONNECTED -> 0xFF10B981.toInt()
-            HidConnectionState.CONNECTING, HidConnectionState.REGISTERING -> 0xFFF59E0B.toInt()
-            HidConnectionState.ERROR,
-            HidConnectionState.BT_DISABLED,
-            HidConnectionState.UNSUPPORTED -> 0xFFEF4444.toInt()
-            else -> 0xFF00E5FF.toInt()
+        val isWifi = snapshot.transportMode == TransportMode.WIFI_XINPUT
+        dotPaint.color = if (isWifi) {
+            when (snapshot.wifiState) {
+                WifiConnectionState.CONNECTED -> 0xFF10B981.toInt()
+                WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> 0xFFF59E0B.toInt()
+                WifiConnectionState.ERROR -> 0xFFEF4444.toInt()
+                WifiConnectionState.IDLE -> 0xFF00E5FF.toInt()
+            }
+        } else {
+            when (snapshot.state) {
+                HidConnectionState.CONNECTED -> 0xFF10B981.toInt()
+                HidConnectionState.CONNECTING, HidConnectionState.REGISTERING -> 0xFFF59E0B.toInt()
+                HidConnectionState.ERROR,
+                HidConnectionState.BT_DISABLED,
+                HidConnectionState.UNSUPPORTED -> 0xFFEF4444.toInt()
+                else -> 0xFF00E5FF.toInt()
+            }
         }
-        val dotR = 9f
-        canvas.drawCircle(hudBackRect.left + 26f, hudBackRect.centerY(), dotR, dotPaint)
+        val dotR = 8f
+        canvas.drawCircle(hudConnRect.left + 22f, hudConnRect.centerY(), dotR, dotPaint)
 
-        val host = snapshot.connectedDeviceName ?: snapshot.state.label
-        val dzPct = (deadzone * 100f).roundToInt()
-        val label = "$host • ${profile.displayName} • ${snapshot.reportHz}Hz • DZ ${dzPct}% • Exit"
-        val baseSize = hudBackRect.height() * 0.33f
+        hudTextSb.setLength(0)
+        if (isWifi) {
+            hudTextSb.append("Wi-Fi • ")
+            val wifiName = snapshot.connectedWifiHost?.pcName
+            hudTextSb.append(wifiName ?: snapshot.wifiState.label)
+        } else {
+            hudTextSb.append("BT • ")
+            hudTextSb.append(snapshot.connectedDeviceName ?: snapshot.state.label)
+        }
+        hudTextSb.append(" • ")
+        hudTextSb.append(snapshot.reportHz)
+        hudTextSb.append("Hz ▾")
+
+        val baseSize = hudConnRect.height() * 0.34f
         hudTextPaint.textSize = baseSize
-        val availableWidth = (hudBackRect.width() - 60f).coerceAtLeast(1f)
-        val measured = hudTextPaint.measureText(label)
-        if (measured > availableWidth) {
-            hudTextPaint.textSize = baseSize * (availableWidth / measured)
+        val connAvailW = (hudConnRect.width() - 48f).coerceAtLeast(1f)
+        val connMeasured = hudTextPaint.measureText(hudTextSb, 0, hudTextSb.length)
+        if (connMeasured > connAvailW) {
+            hudTextPaint.textSize = baseSize * (connAvailW / connMeasured)
         }
-        canvas.drawText(label, hudBackRect.left + 44f, hudBackRect.centerY() + hudTextPaint.textSize * 0.34f, hudTextPaint)
+        val connY = hudConnRect.centerY() - (hudTextPaint.descent() + hudTextPaint.ascent()) * 0.5f
+        canvas.drawText(hudTextSb, 0, hudTextSb.length, hudConnRect.left + 38f, connY, hudTextPaint)
+
+        // 2) Center Pill: Gyro Mode + Optional Recenter Tap Edge
+        canvas.drawRoundRect(hudGyroRect, 20f, 20f, hudPaint)
+        ringPaint.color = if (gyroMode != GyroMode.OFF) profile.secondaryColorHex else 0xFF243049.toInt()
+        canvas.drawRoundRect(hudGyroRect, 20f, 20f, ringPaint)
+
+        hudTextSb.setLength(0)
+        hudTextSb.append("Gyro: ")
+        hudTextSb.append(gyroMode.shortLabel)
+
+        hudCenterTextPaint.color = if (gyroMode != GyroMode.OFF) profile.secondaryColorHex else 0xFFE6EDF7.toInt()
+        hudCenterTextPaint.textSize = baseSize
+        if (gyroMode != GyroMode.OFF) {
+            val labelZoneW = (hudGyroRect.width() - hudGyroRecenterRect.width() - 12f).coerceAtLeast(1f)
+            val gyroMeasured = hudCenterTextPaint.measureText(hudTextSb, 0, hudTextSb.length)
+            if (gyroMeasured > labelZoneW) {
+                hudCenterTextPaint.textSize = baseSize * (labelZoneW / gyroMeasured)
+            }
+            val labelCx = (hudGyroRect.left + hudGyroRecenterRect.left) * 0.5f
+            val labelY = hudGyroRect.centerY() - (hudCenterTextPaint.descent() + hudCenterTextPaint.ascent()) * 0.5f
+            canvas.drawText(hudTextSb, 0, hudTextSb.length, labelCx, labelY, hudCenterTextPaint)
+
+            // Divider & recenter glyph
+            ringPaint.color = 0xFF243049.toInt()
+            canvas.drawLine(
+                hudGyroRecenterRect.left,
+                hudGyroRect.top + 8f,
+                hudGyroRecenterRect.left,
+                hudGyroRect.bottom - 8f,
+                ringPaint
+            )
+            hudCenterTextPaint.textSize = hudGyroRect.height() * 0.44f
+            val recY = hudGyroRecenterRect.centerY() - (hudCenterTextPaint.descent() + hudCenterTextPaint.ascent()) * 0.5f
+            canvas.drawText("↻", hudGyroRecenterRect.centerX(), recY, hudCenterTextPaint)
+        } else {
+            val labelZoneW = (hudGyroRect.width() - 16f).coerceAtLeast(1f)
+            val gyroMeasured = hudCenterTextPaint.measureText(hudTextSb, 0, hudTextSb.length)
+            if (gyroMeasured > labelZoneW) {
+                hudCenterTextPaint.textSize = baseSize * (labelZoneW / gyroMeasured)
+            }
+            val labelY = hudGyroRect.centerY() - (hudCenterTextPaint.descent() + hudCenterTextPaint.ascent()) * 0.5f
+            canvas.drawText(hudTextSb, 0, hudTextSb.length, hudGyroRect.centerX(), labelY, hudCenterTextPaint)
+        }
+
+        // 3) Right Pill: Settings
+        canvas.drawRoundRect(hudSettingsRect, 20f, 20f, hudPaint)
+        ringPaint.color = 0xFF243049.toInt()
+        canvas.drawRoundRect(hudSettingsRect, 20f, 20f, ringPaint)
+
+        hudCenterTextPaint.color = 0xFFE6EDF7.toInt()
+        hudCenterTextPaint.textSize = baseSize
+        val settingsAvailW = (hudSettingsRect.width() - 16f).coerceAtLeast(1f)
+        val settingsLabel = "Settings"
+        val settingsMeasured = hudCenterTextPaint.measureText(settingsLabel)
+        if (settingsMeasured > settingsAvailW) {
+            hudCenterTextPaint.textSize = baseSize * (settingsAvailW / settingsMeasured)
+        }
+        val settingsY = hudSettingsRect.centerY() - (hudCenterTextPaint.descent() + hudCenterTextPaint.ascent()) * 0.5f
+        canvas.drawText(settingsLabel, hudSettingsRect.centerX(), settingsY, hudCenterTextPaint)
+
+        ringPaint.strokeWidth = 4f
     }
 
     private fun drawStick(canvas: Canvas, cx: Float, cy: Float, normX: Float, normY: Float) {
+        fillSurfacePaint.color = 0xFF111827.toInt()
         canvas.drawCircle(cx, cy, stickOuterRadius, fillSurfacePaint)
         ringPaint.color = 0xFF26334D.toInt()
         canvas.drawCircle(cx, cy, stickOuterRadius, ringPaint)
@@ -285,7 +730,53 @@ class GamepadCanvasView @JvmOverloads constructor(
         canvas.drawCircle(kx, ky, stickKnobRadius, ringPaint)
     }
 
+    private fun drawSteeringWheel(canvas: Canvas, steerX: Float) {
+        fillSurfacePaint.color = 0xFF111827.toInt()
+        canvas.drawCircle(wheelCenterX, wheelCenterY, wheelRadius, fillSurfacePaint)
+
+        val rimThickness = wheelRadius * 0.14f
+        ringPaint.strokeWidth = rimThickness
+        ringPaint.color = if (abs(steerX) > 0.05f) profile.accentColorHex else 0xFF26334D.toInt()
+        canvas.drawCircle(wheelCenterX, wheelCenterY, wheelRadius - rimThickness * 0.5f, ringPaint)
+
+        // Rotated wheel spokes & top center alignment stripe
+        canvas.save()
+        canvas.rotate(steerX * 115f, wheelCenterX, wheelCenterY)
+
+        wheelSpokePaint.strokeWidth = wheelRadius * 0.13f
+        val innerEdge = wheelRadius * 0.24f
+        val outerEdge = wheelRadius - rimThickness
+        canvas.drawLine(wheelCenterX - outerEdge, wheelCenterY, wheelCenterX - innerEdge, wheelCenterY, wheelSpokePaint)
+        canvas.drawLine(wheelCenterX + innerEdge, wheelCenterY, wheelCenterX + outerEdge, wheelCenterY, wheelSpokePaint)
+        canvas.drawLine(wheelCenterX, wheelCenterY + innerEdge, wheelCenterX, wheelCenterY + outerEdge, wheelSpokePaint)
+
+        // Top 12-o'clock motorsport marker
+        wheelMarkerPaint.strokeWidth = rimThickness * 0.9f
+        wheelMarkerPaint.color = profile.secondaryColorHex
+        val markerY = wheelCenterY - (wheelRadius - rimThickness * 0.5f)
+        canvas.drawLine(wheelCenterX - wheelRadius * 0.12f, markerY, wheelCenterX + wheelRadius * 0.12f, markerY, wheelMarkerPaint)
+
+        canvas.restore()
+
+        // Inner hub
+        val hubR = wheelRadius * 0.28f
+        knobPaint.color = 0xFF1F2937.toInt()
+        canvas.drawCircle(wheelCenterX, wheelCenterY, hubR, knobPaint)
+        ringPaint.strokeWidth = 4f
+        ringPaint.color = profile.secondaryColorHex
+        canvas.drawCircle(wheelCenterX, wheelCenterY, hubR, ringPaint)
+
+        triggerTextSb.setLength(0)
+        triggerTextSb.append((steerX * 100f).roundToInt())
+        triggerTextSb.append('%')
+        textPaint.color = 0xFFE6EDF7.toInt()
+        textPaint.textSize = hubR * 0.56f
+        val ty = wheelCenterY - (textPaint.descent() + textPaint.ascent()) * 0.5f
+        canvas.drawText(triggerTextSb, 0, triggerTextSb.length, wheelCenterX, ty, textPaint)
+    }
+
     private fun drawDpad(canvas: Canvas) {
+        fillSurfacePaint.color = 0xFF111827.toInt()
         canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius, fillSurfacePaint)
         ringPaint.color = 0xFF26334D.toInt()
         canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius, ringPaint)
@@ -307,9 +798,62 @@ class GamepadCanvasView @JvmOverloads constructor(
         }
     }
 
-    private fun drawButtons(canvas: Canvas) {
-        for (btn in buttons) {
-            val pressed = (buttonsMask and (1 shl btn.bit)) != 0
+    private fun drawAnalogTrigger(
+        canvas: Canvas,
+        rect: RectF,
+        value: Float,
+        label: String,
+        subLabel: String?,
+        accentColor: Int
+    ) {
+        if (rect.width() <= 0f || rect.height() <= 0f) return
+
+        fillSurfacePaint.color = 0xFF111827.toInt()
+        canvas.drawRoundRect(rect, 16f, 16f, fillSurfacePaint)
+
+        val clamped = value.coerceIn(0f, 1f)
+        if (clamped > 0.005f) {
+            val fillTop = rect.bottom - rect.height() * clamped
+            canvas.save()
+            canvas.clipRect(rect.left, fillTop, rect.right, rect.bottom)
+            fillSurfacePaint.color = accentColor
+            canvas.drawRoundRect(rect, 16f, 16f, fillSurfacePaint)
+            canvas.restore()
+        }
+
+        ringPaint.color = accentColor
+        canvas.drawRoundRect(rect, 16f, 16f, ringPaint)
+
+        val pct = (clamped * 100f).roundToInt()
+        triggerTextSb.setLength(0)
+        triggerTextSb.append(label)
+        if (pct > 0) {
+            triggerTextSb.append(' ')
+            triggerTextSb.append(pct)
+            triggerTextSb.append('%')
+        }
+
+        textPaint.color = if (clamped >= 0.55f) Color.BLACK else 0xFFE6EDF7.toInt()
+        val labelSize = if (isTallPedalMode) rect.width() * 0.24f else rect.height() * 0.34f
+        textPaint.textSize = labelSize
+        val cy = if (subLabel != null) rect.centerY() - labelSize * 0.45f else rect.centerY()
+        val yPos = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+        canvas.drawText(triggerTextSb, 0, triggerTextSb.length, rect.centerX(), yPos, textPaint)
+
+        if (subLabel != null) {
+            subTextPaint.color = if (clamped >= 0.55f) Color.BLACK else 0xFF8B9BB4.toInt()
+            subTextPaint.textSize = labelSize * 0.72f
+            val subY = rect.centerY() + labelSize * 0.85f - (subTextPaint.descent() + subTextPaint.ascent()) * 0.5f
+            canvas.drawText(subLabel, rect.centerX(), subY, subTextPaint)
+        }
+
+        fillSurfacePaint.color = 0xFF111827.toInt()
+    }
+
+    private fun drawButtons(canvas: Canvas, activeMask: Int) {
+        for (i in 0 until buttons.size) {
+            val btn = buttons[i]
+            val pressed = (activeMask and (1 shl btn.bit)) != 0
             val accent = btn.colorProvider(profile)
             fillSurfacePaint.color = if (pressed) accent else 0xFF111827.toInt()
             ringPaint.color = accent
@@ -347,161 +891,409 @@ class GamepadCanvasView @JvmOverloads constructor(
                 val x = event.getX(idx)
                 val y = event.getY(idx)
                 if (!x.isFinite() || !y.isFinite()) return true
-                val target = hitTest(x, y)
-                if (target != null) {
-                    activePointers[pointerId] = target
-                    if (target.zone == ZoneType.BUTTON) {
-                        onHapticTick?.invoke()
+
+                hitTest(x, y)
+                if (hitZone != ZONE_NONE) {
+                    val slot = allocatePointerSlot(pointerId)
+                    if (slot >= 0) {
+                        pointerZones[slot] = hitZone
+                        pointerBits[slot] = hitBit
+                        pointerDownX[slot] = x
+                        pointerDownY[slot] = y
+                        pointerMovedBeyondSlop[slot] = false
+
+                        if (hitZone == ZONE_BUTTON || hitZone == ZONE_ANALOG_LEFT || hitZone == ZONE_ANALOG_RIGHT) {
+                            onHapticTick?.invoke()
+                        }
+
+                        if (floatingSticksEnabled) {
+                            if (hitZone == ZONE_LEFT_STICK && countActivePointersForZone(ZONE_LEFT_STICK) == 1) {
+                                anchorFloatingLeftStick(x, y)
+                            } else if (hitZone == ZONE_RIGHT_STICK && countActivePointersForZone(ZONE_RIGHT_STICK) == 1) {
+                                anchorFloatingRightStick(x, y)
+                            }
+                        }
+                        updatePointerState(slot, x, y, isDown = true)
                     }
-                    updatePointerState(target, x, y)
                 }
             }
+
             MotionEvent.ACTION_MOVE -> {
                 for (p in 0 until event.pointerCount) {
                     val pointerId = event.getPointerId(p)
-                    val target = activePointers[pointerId] ?: continue
+                    val slot = findPointerSlot(pointerId)
+                    if (slot < 0) continue
                     val x = event.getX(p)
                     val y = event.getY(p)
                     if (!x.isFinite() || !y.isFinite()) continue
-                    updatePointerState(target, x, y)
+                    if (!pointerMovedBeyondSlop[slot]) {
+                        val dx = abs(x - pointerDownX[slot])
+                        val dy = abs(y - pointerDownY[slot])
+                        if (dx > touchSlopPx || dy > touchSlopPx) {
+                            pointerMovedBeyondSlop[slot] = true
+                        }
+                    }
+                    updatePointerState(slot, x, y, isDown = false)
                 }
             }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (idx !in 0 until event.pointerCount) return true
                 val pointerId = event.getPointerId(idx)
-                val removed = activePointers.remove(pointerId)
+                val slot = findPointerSlot(pointerId)
+                val removedZone = if (slot >= 0) pointerZones[slot] else ZONE_NONE
+                if (slot >= 0) {
+                    clearPointerSlot(slot)
+                }
+
                 val x = event.getX(idx)
                 val y = event.getY(idx)
-                if (removed?.zone == ZoneType.EXIT_HUD && x.isFinite() && y.isFinite() && hudBackRect.contains(x, y)) {
-                    activePointers.clear()
-                    resetAllInputs()
-                    emitState()
-                    invalidate()
-                    performClick()
-                    onExitRequested?.invoke()
-                    return true
+                if (x.isFinite() && y.isFinite()) {
+                    when (removedZone) {
+                        ZONE_HUD_CONN -> if (hudConnRect.contains(x, y)) {
+                            resetAllInputsAndNotify()
+                            performClick()
+                            onConnectionHudClicked?.invoke()
+                            return true
+                        }
+                        ZONE_HUD_GYRO_RECENTER -> if (gyroMode != GyroMode.OFF && hudGyroRecenterRect.contains(x, y)) {
+                            performClick()
+                            onGyroRecenterRequested?.invoke()
+                            return true
+                        }
+                        ZONE_HUD_GYRO -> if (hudGyroRect.contains(x, y)) {
+                            performClick()
+                            onGyroCycleRequested?.invoke()
+                            return true
+                        }
+                        ZONE_HUD_SETTINGS -> if (hudSettingsRect.contains(x, y)) {
+                            resetAllInputsAndNotify()
+                            performClick()
+                            onSettingsRequested?.invoke()
+                            return true
+                        }
+                    }
                 }
                 recomputeFromActivePointers(event, skipPointerId = pointerId)
             }
+
             MotionEvent.ACTION_CANCEL -> {
-                activePointers.clear()
-                resetAllInputs()
+                clearAllPointers()
+                resetTouchInputs()
+                activeLeftAnchorX = restLeftCenterX
+                activeLeftAnchorY = restLeftCenterY
+                activeRightAnchorX = restRightCenterX
+                activeRightAnchorY = restRightCenterY
             }
         }
-        emitState()
+
+        emitStateIfChanged(force = false)
         invalidate()
         return true
     }
 
-    private fun hitTest(x: Float, y: Float): PointerTarget? {
-        if (!x.isFinite() || !y.isFinite()) return null
-        if (hudBackRect.contains(x, y)) return PointerTarget(ZoneType.EXIT_HUD)
-        for (btn in buttons) {
-            if (btn.rect.contains(x, y)) return PointerTarget(ZoneType.BUTTON, btn.bit)
-        }
-        if (hypot((x - leftStickCenterX).toDouble(), (y - leftStickCenterY).toDouble()) <= stickOuterRadius * 1.25) {
-            return PointerTarget(ZoneType.LEFT_STICK)
-        }
-        if (hypot((x - rightStickCenterX).toDouble(), (y - rightStickCenterY).toDouble()) <= stickOuterRadius * 1.25) {
-            return PointerTarget(ZoneType.RIGHT_STICK)
-        }
-        if (hypot((x - dpadCenterX).toDouble(), (y - dpadCenterY).toDouble()) <= dpadRadius * 1.2) {
-            return PointerTarget(ZoneType.DPAD)
-        }
-        return null
+    private fun anchorFloatingLeftStick(x: Float, y: Float) {
+        val margin = unitSize * 0.25f
+        val minX = max(margin + stickOuterRadius * 0.7f, leftStickZoneRect.left + stickOuterRadius * 0.45f)
+        val maxX = min(width - margin - stickOuterRadius, leftStickZoneRect.right - stickOuterRadius * 0.25f)
+        val minY = max(hudConnRect.bottom + stickOuterRadius * 0.8f, leftStickZoneRect.top + stickOuterRadius * 0.35f)
+        val maxY = height - margin - stickOuterRadius * 0.75f
+        activeLeftAnchorX = x.coerceIn(min(minX, maxX), max(minX, maxX))
+        activeLeftAnchorY = y.coerceIn(min(minY, maxY), max(minY, maxY))
     }
 
-    private fun updatePointerState(target: PointerTarget, x: Float, y: Float) {
-        when (target.zone) {
-            ZoneType.LEFT_STICK -> {
-                val (nx, ny) = normalizeCircle(x - leftStickCenterX, y - leftStickCenterY, stickOuterRadius)
-                leftStickX = nx
-                leftStickY = ny
+    private fun anchorFloatingRightStick(x: Float, y: Float) {
+        val margin = unitSize * 0.25f
+        val minX = max(margin + stickOuterRadius, rightStickZoneRect.left + stickOuterRadius * 0.35f)
+        val maxX = min(width - margin - stickOuterRadius, rightStickZoneRect.right - stickOuterRadius * 0.35f)
+        val minY = max(hudConnRect.bottom + stickOuterRadius * 0.8f, rightStickZoneRect.top + stickOuterRadius * 0.35f)
+        val maxY = height - margin - stickOuterRadius * 0.75f
+        activeRightAnchorX = x.coerceIn(min(minX, maxX), max(minX, maxX))
+        activeRightAnchorY = y.coerceIn(min(minY, maxY), max(minY, maxY))
+    }
+
+    private fun hitTest(x: Float, y: Float) {
+        hitZone = ZONE_NONE
+        hitBit = -1
+        if (!x.isFinite() || !y.isFinite()) return
+
+        if (hudConnRect.contains(x, y)) {
+            hitZone = ZONE_HUD_CONN
+            return
+        }
+        if (gyroMode != GyroMode.OFF && hudGyroRecenterRect.contains(x, y)) {
+            hitZone = ZONE_HUD_GYRO_RECENTER
+            return
+        }
+        if (hudGyroRect.contains(x, y)) {
+            hitZone = ZONE_HUD_GYRO
+            return
+        }
+        if (hudSettingsRect.contains(x, y)) {
+            hitZone = ZONE_HUD_SETTINGS
+            return
+        }
+
+        for (i in 0 until buttons.size) {
+            val btn = buttons[i]
+            if (btn.rect.contains(x, y)) {
+                hitZone = ZONE_BUTTON
+                hitBit = btn.bit
+                return
             }
-            ZoneType.RIGHT_STICK -> {
-                val (nx, ny) = normalizeCircle(x - rightStickCenterX, y - rightStickCenterY, stickOuterRadius)
-                rightStickX = nx
-                rightStickY = ny
+        }
+
+        if (leftTriggerRect.contains(x, y)) {
+            hitZone = ZONE_ANALOG_LEFT
+            return
+        }
+        if (rightTriggerRect.contains(x, y)) {
+            hitZone = ZONE_ANALOG_RIGHT
+            return
+        }
+
+        if (hasSteeringWheel && hypot((x - wheelCenterX).toDouble(), (y - wheelCenterY).toDouble()) <= wheelRadius * 1.25) {
+            hitZone = ZONE_STEERING_WHEEL
+            return
+        }
+
+        if (hasDpad && hypot((x - dpadCenterX).toDouble(), (y - dpadCenterY).toDouble()) <= dpadRadius * 1.22) {
+            hitZone = ZONE_DPAD
+            return
+        }
+
+        if (hasLeftStick) {
+            val nearRest = hypot((x - activeLeftAnchorX).toDouble(), (y - activeLeftAnchorY).toDouble()) <= stickOuterRadius * 1.40
+            if (nearRest || (floatingSticksEnabled && leftStickZoneRect.contains(x, y))) {
+                hitZone = ZONE_LEFT_STICK
+                return
             }
-            ZoneType.DPAD -> {
-                val (nx, ny) = normalizeCircle(x - dpadCenterX, y - dpadCenterY, dpadRadius)
-                dpadDx = nx
-                dpadDy = ny
-                currentHat = InputMath.vectorToHatSwitch(nx, ny)
+        }
+
+        if (hasRightStick) {
+            val nearRest = hypot((x - activeRightAnchorX).toDouble(), (y - activeRightAnchorY).toDouble()) <= stickOuterRadius * 1.40
+            if (nearRest || (floatingSticksEnabled && rightStickZoneRect.contains(x, y))) {
+                hitZone = ZONE_RIGHT_STICK
+                return
             }
-            ZoneType.BUTTON -> {
-                buttonsMask = buttonsMask or (1 shl target.buttonBit)
-                if (target.buttonBit == GamepadButtons.BIT_L2) leftTrigger = 1f
-                if (target.buttonBit == GamepadButtons.BIT_R2) rightTrigger = 1f
+        }
+    }
+
+    private fun updatePointerState(slot: Int, x: Float, y: Float, isDown: Boolean) {
+        when (pointerZones[slot]) {
+            ZONE_LEFT_STICK -> {
+                normalizeCircleInto(x - activeLeftAnchorX, y - activeLeftAnchorY, stickOuterRadius)
+                leftStickX = normOutX
+                leftStickY = normOutY
             }
-            ZoneType.EXIT_HUD -> Unit
+            ZONE_RIGHT_STICK -> {
+                normalizeCircleInto(x - activeRightAnchorX, y - activeRightAnchorY, stickOuterRadius)
+                rightStickX = normOutX
+                rightStickY = normOutY
+            }
+            ZONE_DPAD -> {
+                normalizeCircleInto(x - dpadCenterX, y - dpadCenterY, dpadRadius)
+                dpadDx = normOutX
+                dpadDy = normOutY
+                currentHat = InputMath.vectorToHatSwitch(normOutX, normOutY)
+            }
+            ZONE_STEERING_WHEEL -> {
+                val steerSpan = max(wheelRadius * 0.90f, 1f)
+                leftStickX = ((x - pointerDownX[slot]) / steerSpan).coerceIn(-1f, 1f)
+                leftStickY = 0f
+            }
+            ZONE_BUTTON -> {
+                val bit = pointerBits[slot]
+                if (bit >= 0) {
+                    touchButtonsMask = touchButtonsMask or (1 shl bit)
+                }
+            }
+            ZONE_ANALOG_LEFT -> {
+                touchLeftTrigger = computeAnalogTriggerValue(slot, leftTriggerRect, y, isDown)
+            }
+            ZONE_ANALOG_RIGHT -> {
+                touchRightTrigger = computeAnalogTriggerValue(slot, rightTriggerRect, y, isDown)
+            }
+        }
+    }
+
+    private fun computeAnalogTriggerValue(slot: Int, rect: RectF, y: Float, isDown: Boolean): Float {
+        if (isDown || !pointerMovedBeyondSlop[slot]) {
+            return 1.0f
+        }
+        return if (isTallPedalMode && rect.height() > 1f) {
+            ((rect.bottom - y) / rect.height()).coerceIn(0.05f, 1.0f)
+        } else {
+            val dragSpan = max(rect.height(), unitSize * 1.9f)
+            val deltaDown = (y - pointerDownY[slot]).coerceAtLeast(0f)
+            (1.0f - (deltaDown / dragSpan) * 0.95f).coerceIn(0.05f, 1.0f)
         }
     }
 
     private fun recomputeFromActivePointers(event: MotionEvent, skipPointerId: Int) {
         var hasLeft = false
         var hasRight = false
-        var hasDpad = false
+        var hasActiveDpad = false
+        var hasWheel = false
+        var hasLeftTrig = false
+        var hasRightTrig = false
         var newMask = 0
-        var l2 = 0f
-        var r2 = 0f
 
         for (p in 0 until event.pointerCount) {
             val pid = event.getPointerId(p)
             if (pid == skipPointerId) continue
-            val target = activePointers[pid] ?: continue
-            when (target.zone) {
-                ZoneType.LEFT_STICK -> hasLeft = true
-                ZoneType.RIGHT_STICK -> hasRight = true
-                ZoneType.DPAD -> hasDpad = true
-                ZoneType.BUTTON -> {
-                    newMask = newMask or (1 shl target.buttonBit)
-                    if (target.buttonBit == GamepadButtons.BIT_L2) l2 = 1f
-                    if (target.buttonBit == GamepadButtons.BIT_R2) r2 = 1f
+            val slot = findPointerSlot(pid)
+            if (slot < 0) continue
+            when (pointerZones[slot]) {
+                ZONE_LEFT_STICK -> hasLeft = true
+                ZONE_RIGHT_STICK -> hasRight = true
+                ZONE_DPAD -> hasActiveDpad = true
+                ZONE_STEERING_WHEEL -> hasWheel = true
+                ZONE_ANALOG_LEFT -> hasLeftTrig = true
+                ZONE_ANALOG_RIGHT -> hasRightTrig = true
+                ZONE_BUTTON -> {
+                    val bit = pointerBits[slot]
+                    if (bit >= 0) newMask = newMask or (1 shl bit)
                 }
-                ZoneType.EXIT_HUD -> Unit
             }
         }
-        if (!hasLeft) { leftStickX = 0f; leftStickY = 0f }
-        if (!hasRight) { rightStickX = 0f; rightStickY = 0f }
-        if (!hasDpad) { dpadDx = 0f; dpadDy = 0f; currentHat = HidDescriptors.HAT_NEUTRAL }
-        buttonsMask = newMask
-        leftTrigger = l2
-        rightTrigger = r2
+
+        if (!hasLeft && !hasWheel) {
+            leftStickX = 0f
+            leftStickY = 0f
+        }
+        if (!hasLeft) {
+            activeLeftAnchorX = restLeftCenterX
+            activeLeftAnchorY = restLeftCenterY
+        }
+        if (!hasRight) {
+            rightStickX = 0f
+            rightStickY = 0f
+            activeRightAnchorX = restRightCenterX
+            activeRightAnchorY = restRightCenterY
+        }
+        if (!hasActiveDpad) {
+            dpadDx = 0f
+            dpadDy = 0f
+            currentHat = HidDescriptors.HAT_NEUTRAL
+        }
+        if (!hasLeftTrig) touchLeftTrigger = 0f
+        if (!hasRightTrig) touchRightTrigger = 0f
+        touchButtonsMask = newMask
     }
 
-    private fun resetAllInputs() {
+    private fun resetTouchInputs() {
         leftStickX = 0f; leftStickY = 0f
         rightStickX = 0f; rightStickY = 0f
         dpadDx = 0f; dpadDy = 0f
         currentHat = HidDescriptors.HAT_NEUTRAL
-        buttonsMask = 0
-        leftTrigger = 0f
-        rightTrigger = 0f
+        touchButtonsMask = 0
+        touchLeftTrigger = 0f
+        touchRightTrigger = 0f
     }
 
-    private fun normalizeCircle(dx: Float, dy: Float, radius: Float): Pair<Float, Float> {
+    private fun normalizeCircleInto(dx: Float, dy: Float, radius: Float) {
         if (!dx.isFinite() || !dy.isFinite() || !radius.isFinite() || radius <= 1e-4f) {
-            return 0f to 0f
+            normOutX = 0f
+            normOutY = 0f
+            return
         }
         val mag = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-        if (!mag.isFinite() || mag <= 1e-4f) return 0f to 0f
+        if (!mag.isFinite() || mag <= 1e-4f) {
+            normOutX = 0f
+            normOutY = 0f
+            return
+        }
         val clamped = min(mag, radius) / radius
-        return (dx / mag) * clamped to (dy / mag) * clamped
+        normOutX = (dx / mag) * clamped
+        normOutY = (dy / mag) * clamped
     }
 
-    private fun emitState() {
+    private fun emitStateIfChanged(force: Boolean) {
+        val mergedLeftX = GyroMath.mergeStickAxis(leftStickX, extGyroLeftX)
+        val mergedRightX = GyroMath.mergeStickAxis(rightStickX, extGyroRightX)
+        val mergedRightY = GyroMath.mergeStickAxis(rightStickY, extGyroRightY)
+        val mergedLeftTrig = max(touchLeftTrigger, extKeyLeftTrigger)
+        val mergedRightTrig = max(touchRightTrigger, extKeyRightTrigger)
+        var mergedButtons = touchButtonsMask or extKeyButtonsMask
+        if (mergedLeftTrig >= 0.5f) mergedButtons = mergedButtons or (1 shl GamepadButtons.BIT_L2)
+        if (mergedRightTrig >= 0.5f) mergedButtons = mergedButtons or (1 shl GamepadButtons.BIT_R2)
+
+        val changed = !hasEmittedOnce ||
+            mergedButtons != lastEmittedButtons ||
+            currentHat != lastEmittedHat ||
+            mergedLeftX != lastEmittedLeftX ||
+            leftStickY != lastEmittedLeftY ||
+            mergedRightX != lastEmittedRightX ||
+            mergedRightY != lastEmittedRightY ||
+            mergedLeftTrig != lastEmittedLeftTrig ||
+            mergedRightTrig != lastEmittedRightTrig
+
+        if (!force && !changed) return
+
+        hasEmittedOnce = true
+        lastEmittedButtons = mergedButtons
+        lastEmittedHat = currentHat
+        lastEmittedLeftX = mergedLeftX
+        lastEmittedLeftY = leftStickY
+        lastEmittedRightX = mergedRightX
+        lastEmittedRightY = mergedRightY
+        lastEmittedLeftTrig = mergedLeftTrig
+        lastEmittedRightTrig = mergedRightTrig
+
         onStateChanged?.invoke(
             GamepadState(
-                buttonsMask = buttonsMask,
+                buttonsMask = mergedButtons,
                 hatSwitch = currentHat,
-                leftX = leftStickX,
+                leftX = mergedLeftX,
                 leftY = leftStickY,
-                rightX = rightStickX,
-                rightY = rightStickY,
-                leftTrigger = leftTrigger,
-                rightTrigger = rightTrigger
+                rightX = mergedRightX,
+                rightY = mergedRightY,
+                leftTrigger = mergedLeftTrig,
+                rightTrigger = mergedRightTrig
             )
         )
+    }
+
+    private fun allocatePointerSlot(pointerId: Int): Int {
+        val existing = findPointerSlot(pointerId)
+        if (existing >= 0) return existing
+        for (i in 0 until MAX_POINTERS) {
+            if (pointerIds[i] == -1) {
+                pointerIds[i] = pointerId
+                return i
+            }
+        }
+        return -1
+    }
+
+    private fun findPointerSlot(pointerId: Int): Int {
+        for (i in 0 until MAX_POINTERS) {
+            if (pointerIds[i] == pointerId) return i
+        }
+        return -1
+    }
+
+    private fun countActivePointersForZone(zone: Int): Int {
+        var count = 0
+        for (i in 0 until MAX_POINTERS) {
+            if (pointerIds[i] != -1 && pointerZones[i] == zone) count++
+        }
+        return count
+    }
+
+    private fun clearPointerSlot(slot: Int) {
+        pointerIds[slot] = -1
+        pointerZones[slot] = ZONE_NONE
+        pointerBits[slot] = -1
+        pointerDownX[slot] = 0f
+        pointerDownY[slot] = 0f
+        pointerMovedBeyondSlop[slot] = false
+    }
+
+    private fun clearAllPointers() {
+        for (i in 0 until MAX_POINTERS) {
+            clearPointerSlot(i)
+        }
     }
 }

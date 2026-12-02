@@ -2,43 +2,87 @@ package com.ismeetpandey.droidpad
 
 import android.Manifest
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.KeyEvent
+import android.view.Surface
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
 import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
+import com.ismeetpandey.droidpad.hid.GamepadButtons
+import com.ismeetpandey.droidpad.hid.GyroMath
+import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.ui.GamepadCanvasView
 import com.ismeetpandey.droidpad.ui.PrefsStore
+import com.ismeetpandey.droidpad.ui.WirelessConnectionOverlay
+import kotlin.math.PI
 
-class GamepadActivity : Activity() {
+class GamepadActivity : Activity(), SensorEventListener {
 
     private lateinit var prefs: PrefsStore
     private lateinit var canvasView: GamepadCanvasView
+    private lateinit var connectionOverlay: WirelessConnectionOverlay
+    private var sensorManager: SensorManager? = null
     private var hidService: HidGamepadService? = null
     private var isBound = false
+    private var isSensorRegistered = false
+
+    private var hasTiltBaseline = false
+    private var tiltBaselineRollRad = 0f
+    private val rotationMatrix = FloatArray(9)
+    private val remappedMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
+
+    private var gyroLeftX = 0f
+    private var gyroRightX = 0f
+    private var gyroRightY = 0f
+    private var volumeUpPressed = false
+    private var volumeDownPressed = false
 
     private val snapshotListener: (HidServiceSnapshot) -> Unit = { snap ->
         canvasView.updateConnectionHud(snap)
+        connectionOverlay.render(snap)
     }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? HidGamepadService.LocalBinder ?: return
-            hidService = binder.getService().also {
-                it.addListener(snapshotListener)
+            hidService = binder.getService().also { svc ->
+                svc.setTransportMode(prefs.transportMode)
+                svc.setProfile(prefs.profile)
+                svc.setRumbleEnabled(prefs.rumbleEnabled)
+                svc.addListener(snapshotListener)
+                connectionOverlay.bind(svc, prefs) {
+                    pushExternalInputs()
+                }
+                svc.refreshEnvironmentAndRegister()
+                svc.autoConnectIfNeeded(
+                    lastBtAddress = prefs.lastBtAddress,
+                    lastWifiIp = prefs.lastWifiIp,
+                    lastWifiPort = prefs.lastWifiPort,
+                    lastWifiName = prefs.lastWifiName
+                )
             }
             isBound = true
         }
@@ -46,6 +90,7 @@ class GamepadActivity : Activity() {
         override fun onServiceDisconnected(name: ComponentName?) {
             hidService = null
             isBound = false
+            connectionOverlay.bind(null, prefs)
         }
     }
 
@@ -53,22 +98,91 @@ class GamepadActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs = PrefsStore(this)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+
+        val root = FrameLayout(this)
 
         canvasView = GamepadCanvasView(this).apply {
             setProfile(prefs.profile)
+            setLayout(prefs.controlLayout)
             setDeadzone(prefs.deadzoneFraction())
+            setFloatingSticksEnabled(prefs.floatingSticksEnabled)
+            setGyroMode(prefs.gyroMode)
+
             onStateChanged = { state ->
                 hidService?.sendGamepadState(state, prefs.deadzoneFraction())
             }
             onHapticTick = {
                 if (prefs.hapticsEnabled) triggerHapticTick()
             }
+            onConnectionHudClicked = {
+                clearExternalInputs()
+                canvasView.resetAllInputsAndNotify()
+                connectionOverlay.open()
+            }
+            onGyroCycleRequested = {
+                val next = GyroMode.next(prefs.gyroMode)
+                applyGyroMode(next)
+            }
+            onGyroRecenterRequested = {
+                recenterGyro()
+            }
+            onSettingsRequested = {
+                clearExternalInputs()
+                canvasView.resetAllInputsAndNotify()
+                startActivity(
+                    Intent(this@GamepadActivity, MainActivity::class.java)
+                        .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+                )
+            }
             onExitRequested = {
                 hidService?.sendEmptyReport()
                 finish()
             }
         }
-        setContentView(canvasView)
+
+        connectionOverlay = WirelessConnectionOverlay(this).apply {
+            visibility = View.GONE
+            bind(null, prefs) {
+                pushExternalInputs()
+            }
+            onLayoutChanged = { layout ->
+                canvasView.setLayout(layout)
+            }
+            onGyroModeChanged = { mode ->
+                applyGyroMode(mode)
+            }
+            onRecenterGyro = {
+                recenterGyro()
+            }
+            onDiscoverableRequested = {
+                requestBluetoothDiscoverable()
+            }
+            onFullSettingsRequested = {
+                clearExternalInputs()
+                canvasView.resetAllInputsAndNotify()
+                startActivity(
+                    Intent(this@GamepadActivity, MainActivity::class.java)
+                        .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+                )
+            }
+        }
+
+        root.addView(
+            canvasView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        root.addView(
+            connectionOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(root)
         enableImmersiveMode()
 
         val serviceIntent = Intent(this, HidGamepadService::class.java)
@@ -78,8 +192,23 @@ class GamepadActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        enableImmersiveMode()
+        canvasView.setProfile(prefs.profile)
+        canvasView.setLayout(prefs.controlLayout)
+        canvasView.setDeadzone(prefs.deadzoneFraction())
+        canvasView.setFloatingSticksEnabled(prefs.floatingSticksEnabled)
+        canvasView.setGyroMode(prefs.gyroMode)
+        connectionOverlay.syncFromPrefs()
+
+        hidService?.let { svc ->
+            svc.setTransportMode(prefs.transportMode)
+            svc.setProfile(prefs.profile)
+            svc.setRumbleEnabled(prefs.rumbleEnabled)
+            svc.refreshEnvironmentAndRegister()
+        }
+
         startHidForegroundServiceIfPermitted()
-        hidService?.refreshEnvironmentAndRegister()
+        registerGyroSensorIfNeeded()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -89,10 +218,14 @@ class GamepadActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        unregisterGyroSensor()
+        clearExternalInputs()
+        canvasView.resetAllInputsAndNotify()
         hidService?.sendEmptyReport()
     }
 
     override fun onDestroy() {
+        unregisterGyroSensor()
         hidService?.sendEmptyReport()
         hidService?.removeListener(snapshotListener)
         if (isBound) {
@@ -102,8 +235,204 @@ class GamepadActivity : Activity() {
         super.onDestroy()
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (connectionOverlay.visibility == View.VISIBLE) {
+            connectionOverlay.close()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (prefs.volumeTriggersEnabled && connectionOverlay.visibility != View.VISIBLE) {
+            val code = event.keyCode
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                                volumeUpPressed = true
+                            } else {
+                                volumeDownPressed = true
+                            }
+                            if (prefs.hapticsEnabled) triggerHapticTick()
+                            pushExternalInputs()
+                        }
+                        return true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                            volumeUpPressed = false
+                        } else {
+                            volumeDownPressed = false
+                        }
+                        pushExternalInputs()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val mode = prefs.gyroMode
+        if (mode == GyroMode.OFF) return
+
+        val rotation = currentDisplayRotation()
+        when (mode) {
+            GyroMode.TILT_STEER -> {
+                if (event.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR &&
+                    event.sensor.type != Sensor.TYPE_ROTATION_VECTOR
+                ) {
+                    return
+                }
+                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                val (axisX, axisY) = when (rotation and 3) {
+                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                }
+                SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
+                SensorManager.getOrientation(remappedMatrix, orientationAngles)
+                val rawRoll = orientationAngles[2]
+                if (!rawRoll.isFinite()) return
+                if (!hasTiltBaseline) {
+                    tiltBaselineRollRad = rawRoll
+                    hasTiltBaseline = true
+                    gyroLeftX = 0f
+                } else {
+                    var delta = rawRoll - tiltBaselineRollRad
+                    while (delta > PI.toFloat()) delta -= (2.0 * PI).toFloat()
+                    while (delta < -PI.toFloat()) delta += (2.0 * PI).toFloat()
+                    val sens = prefs.gyroSensitivityFraction()
+                    val maxTiltDeg = (38f / sens).coerceIn(15f, 75f)
+                    gyroLeftX = GyroMath.computeTiltSteer(delta, maxTiltDeg = maxTiltDeg)
+                }
+                gyroRightX = 0f
+                gyroRightY = 0f
+                pushExternalInputs()
+            }
+
+            GyroMode.GYRO_AIM -> {
+                if (event.sensor.type != Sensor.TYPE_GYROSCOPE) return
+                val (ax, ay) = GyroMath.computeGyroAim(
+                    gyroXRadPerSec = event.values[1],
+                    gyroYRadPerSec = -event.values[0],
+                    displayRotation = rotation,
+                    sensitivity = prefs.gyroSensitivityFraction()
+                )
+                gyroLeftX = 0f
+                gyroRightX = ax
+                gyroRightY = ay
+                pushExternalInputs()
+            }
+
+            GyroMode.OFF -> Unit
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun applyGyroMode(mode: GyroMode) {
+        prefs.gyroMode = mode
+        canvasView.setGyroMode(mode)
+        connectionOverlay.syncFromPrefs()
+        gyroLeftX = 0f
+        gyroRightX = 0f
+        gyroRightY = 0f
+        hasTiltBaseline = false
+        pushExternalInputs()
+        registerGyroSensorIfNeeded()
+    }
+
+    private fun recenterGyro() {
+        hasTiltBaseline = false
+        gyroLeftX = 0f
+        gyroRightX = 0f
+        gyroRightY = 0f
+        pushExternalInputs()
+        if (prefs.hapticsEnabled) triggerHapticTick()
+    }
+
+    private fun registerGyroSensorIfNeeded() {
+        unregisterGyroSensor()
+        val mgr = sensorManager ?: return
+        val sensor = when (prefs.gyroMode) {
+            GyroMode.OFF -> null
+            GyroMode.TILT_STEER -> {
+                hasTiltBaseline = false
+                mgr.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                    ?: mgr.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            }
+            GyroMode.GYRO_AIM -> mgr.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        } ?: return
+
+        isSensorRegistered = mgr.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    private fun unregisterGyroSensor() {
+        if (isSensorRegistered) {
+            sensorManager?.unregisterListener(this)
+            isSensorRegistered = false
+        }
+    }
+
+    private fun clearExternalInputs() {
+        gyroLeftX = 0f
+        gyroRightX = 0f
+        gyroRightY = 0f
+        volumeUpPressed = false
+        volumeDownPressed = false
+        pushExternalInputs()
+    }
+
+    private fun pushExternalInputs() {
+        var keyMask = 0
+        if (volumeDownPressed) keyMask = keyMask or (1 shl GamepadButtons.BIT_L1)
+        if (volumeUpPressed) keyMask = keyMask or (1 shl GamepadButtons.BIT_R1)
+        canvasView.setExternalInputs(
+            gyroLeftX = gyroLeftX,
+            gyroRightX = gyroRightX,
+            gyroRightY = gyroRightY,
+            keyButtonsMask = keyMask,
+            keyLeftTrigger = 0f,
+            keyRightTrigger = 0f
+        )
+    }
+
+    private fun requestBluetoothDiscoverable() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_ADVERTISE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            Toast.makeText(this, "Grant Bluetooth permissions in Settings first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+        }
+        try {
+            startActivity(discoverableIntent)
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "Grant Bluetooth permissions in Settings first", Toast.LENGTH_SHORT).show()
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Bluetooth discoverability unavailable on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentDisplayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_0
+        } else {
+            windowManager.defaultDisplay.rotation
+        }
+
     private fun startHidForegroundServiceIfPermitted() {
-        if (!hasBluetoothConnectPermission()) return
+        if (!hasBluetoothConnectPermission() && !hasWifiMulticastPermission()) return
         runCatching {
             ContextCompat.startForegroundService(this, Intent(this, HidGamepadService::class.java))
         }
@@ -114,6 +443,16 @@ class GamepadActivity : Activity() {
             ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasWifiMulticastPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.INTERNET
+        ) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CHANGE_WIFI_MULTICAST_STATE
             ) == PackageManager.PERMISSION_GRANTED
 
     private fun triggerHapticTick() {
