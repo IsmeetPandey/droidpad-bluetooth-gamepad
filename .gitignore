@@ -15,3 +15,5 @@ keystore/
 .DS_Store
 Thumbs.db
 .superpowers/
+
+keystore.properties
