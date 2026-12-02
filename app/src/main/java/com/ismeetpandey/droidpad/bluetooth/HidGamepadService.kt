@@ -390,21 +390,13 @@ class HidGamepadService : Service() {
             if (proxy == null || target == null || !hasBluetoothConnectPermission()) return
 
             if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
-                try {
-                    proxy.reportError(target, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
-                } catch (_: SecurityException) {
-                    // Permission revoked mid-callback; ignore safely.
-                }
+                reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
                 return
             }
 
             val reportId = id.toInt() and 0xFF
             if (reportId != HidDescriptors.REPORT_ID && reportId != 0) {
-                try {
-                    proxy.reportError(target, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
-                } catch (_: SecurityException) {
-                    // Permission revoked mid-callback; ignore safely.
-                }
+                reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
                 return
             }
 
@@ -420,6 +412,30 @@ class HidGamepadService : Service() {
 
             try {
                 proxy.replyReport(target, type, id, payload)
+            } catch (_: SecurityException) {
+                // Permission revoked mid-callback; ignore safely.
+            }
+        }
+
+        override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
+            if (isDestroyed) return
+            val proxy: BluetoothHidDevice?
+            val target: BluetoothDevice?
+            synchronized(stateLock) {
+                proxy = hidProxy
+                target = device ?: activeDevice
+            }
+            if (proxy == null || target == null || !hasBluetoothConnectPermission()) return
+            reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+        }
+
+        private fun reportErrorSafely(
+            proxy: BluetoothHidDevice,
+            target: BluetoothDevice,
+            errorCode: Byte
+        ) {
+            try {
+                proxy.reportError(target, errorCode)
             } catch (_: SecurityException) {
                 // Permission revoked mid-callback; ignore safely.
             }

@@ -231,4 +231,21 @@ class HidStateMachineTest {
         assertEquals("Device not paired — pair in Android Bluetooth settings", sm.errorMessage)
         assertTrue(sm.canSendReports())
     }
+
+    @Test
+    fun onError_preservesGatedStates() {
+        val sm = HidStateMachine()
+
+        sm.evaluateEnvironment(btSupported = false, btEnabled = false, hasPermissions = false)
+        assertEquals(HidConnectionState.UNSUPPORTED, sm.onError("Proxy error"))
+        assertNull(sm.errorMessage)
+
+        sm.evaluateEnvironment(btSupported = true, btEnabled = true, hasPermissions = false)
+        assertEquals(HidConnectionState.PERMISSION_REQUIRED, sm.onError("Proxy error"))
+        assertNull(sm.errorMessage)
+
+        sm.evaluateEnvironment(btSupported = true, btEnabled = false, hasPermissions = true)
+        assertEquals(HidConnectionState.BT_DISABLED, sm.onError("Proxy error"))
+        assertNull(sm.errorMessage)
+    }
 }

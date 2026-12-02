@@ -136,6 +136,9 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
 
     fun onError(message: String): HidConnectionState {
         clearConnectedDevice()
+        if (isGatedState()) {
+            return state
+        }
         errorMessage = message
         state = HidConnectionState.ERROR
         return state
