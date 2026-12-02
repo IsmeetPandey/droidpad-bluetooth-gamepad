@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DroidPad HID</string>
+    <string name="notification_channel_name">Bluetooth HID Controller</string>
+    <string name="notification_channel_desc">Keeps the virtual Bluetooth HID gamepad active while connected</string>
+    <string name="notification_disconnect">Disconnect</string>
+</resources>

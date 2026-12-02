@@ -1,0 +1,17 @@
+*.apk
+!release/*.apk
+*.ap_
+*.aab
+*.dex
+.gradle/
+build/
+app/build/
+local.properties
+*.keystore
+*.jks
+keystore/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+.superpowers/
