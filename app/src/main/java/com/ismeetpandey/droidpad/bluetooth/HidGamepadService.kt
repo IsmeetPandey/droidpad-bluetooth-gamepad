@@ -63,6 +63,7 @@ class HidGamepadService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val MAIN_ACTIVITY_CLASS = "com.ismeetpandey.droidpad.MainActivity"
         private const val HZ_SAMPLE_INTERVAL_MS = 1000L
+        private const val PROBE_WINDOW_MS = 4000L
     }
 
     inner class LocalBinder : Binder() {
@@ -161,6 +162,12 @@ class HidGamepadService : Service() {
             if (!isDestroyed) {
                 mainHandler.postDelayed(this, HZ_SAMPLE_INTERVAL_MS)
             }
+        }
+    }
+
+    private val boundedProbeStopRunnable = Runnable {
+        if (!isDestroyed) {
+            stopWifiDiscovery()
         }
     }
 
@@ -589,8 +596,9 @@ class HidGamepadService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!isForegroundStarted) {
-            startForegroundSafely(buildNotification())
+        if (!isForegroundStarted && !startForegroundSafely(buildNotification())) {
+            stopSelf()
+            return START_NOT_STICKY
         }
         if (intent?.action == ACTION_DISCONNECT) {
             disconnectCurrentDevice()
@@ -697,6 +705,7 @@ class HidGamepadService : Service() {
                 rumbleController.stop()
             }
             if (::wifiDiscovery.isInitialized) {
+                mainHandler.removeCallbacks(boundedProbeStopRunnable)
                 wifiDiscovery.stop()
                 synchronized(stateLock) {
                     wifiStateMachine.onDiscoveryStopped()
@@ -727,6 +736,7 @@ class HidGamepadService : Service() {
             updateNotification()
             return
         }
+        mainHandler.removeCallbacks(boundedProbeStopRunnable)
         synchronized(stateLock) {
             wifiStateMachine.onDiscoveryStarted()
         }
@@ -738,6 +748,7 @@ class HidGamepadService : Service() {
 
     fun stopWifiDiscovery() {
         if (isDestroyed) return
+        mainHandler.removeCallbacks(boundedProbeStopRunnable)
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
@@ -751,12 +762,8 @@ class HidGamepadService : Service() {
     fun probeWifiHosts() {
         if (isDestroyed) return
         if (!hasWifiPermission()) return
-        synchronized(stateLock) {
-            wifiStateMachine.onDiscoveryStarted()
-        }
-        wifiDiscovery.start()
-        wifiDiscovery.probeNow()
-        notifyListeners()
+        startWifiDiscovery()
+        mainHandler.postDelayed(boundedProbeStopRunnable, PROBE_WINDOW_MS)
     }
 
     fun scanWifiReceivers() {
@@ -773,7 +780,12 @@ class HidGamepadService : Service() {
             updateNotification()
             return
         }
+        mainHandler.removeCallbacks(boundedProbeStopRunnable)
+        if (::wifiDiscovery.isInitialized) {
+            wifiDiscovery.stop()
+        }
         synchronized(stateLock) {
+            wifiStateMachine.onDiscoveryStopped()
             lastRumble = RumbleFeedback(0, 0, 0)
             wifiStateMachine.onConnectRequested(host, System.currentTimeMillis())
         }
@@ -851,7 +863,7 @@ class HidGamepadService : Service() {
                     )
                     connectWifiHost(host)
                 } else {
-                    startWifiDiscovery()
+                    probeWifiHosts()
                 }
             }
         } else {

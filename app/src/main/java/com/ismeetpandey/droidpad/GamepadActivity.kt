@@ -74,7 +74,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
                 svc.addListener(snapshotListener)
                 connectionOverlay.bind(svc, prefs) {
-                    pushExternalInputs()
+                    onConnectionOverlayClosed()
                 }
                 svc.refreshEnvironmentAndRegister()
                 svc.autoConnectIfNeeded(
@@ -116,6 +116,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 if (prefs.hapticsEnabled) triggerHapticTick()
             }
             onConnectionHudClicked = {
+                unregisterGyroSensor()
                 clearExternalInputs()
                 canvasView.resetAllInputsAndNotify()
                 connectionOverlay.open()
@@ -128,12 +129,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 recenterGyro()
             }
             onSettingsRequested = {
-                clearExternalInputs()
-                canvasView.resetAllInputsAndNotify()
-                startActivity(
-                    Intent(this@GamepadActivity, MainActivity::class.java)
-                        .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
-                )
+                openFullSettings()
             }
             onExitRequested = {
                 hidService?.sendEmptyReport()
@@ -144,7 +140,7 @@ class GamepadActivity : Activity(), SensorEventListener {
         connectionOverlay = WirelessConnectionOverlay(this).apply {
             visibility = View.GONE
             bind(null, prefs) {
-                pushExternalInputs()
+                onConnectionOverlayClosed()
             }
             onLayoutChanged = { layout ->
                 canvasView.setLayout(layout)
@@ -159,12 +155,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 requestBluetoothDiscoverable()
             }
             onFullSettingsRequested = {
-                clearExternalInputs()
-                canvasView.resetAllInputsAndNotify()
-                startActivity(
-                    Intent(this@GamepadActivity, MainActivity::class.java)
-                        .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
-                )
+                openFullSettings()
             }
         }
 
@@ -277,6 +268,7 @@ class GamepadActivity : Activity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        if (connectionOverlay.visibility == View.VISIBLE) return
         val mode = prefs.gyroMode
         if (mode == GyroMode.OFF) return
 
@@ -289,13 +281,13 @@ class GamepadActivity : Activity(), SensorEventListener {
                     return
                 }
                 SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                val (axisX, axisY) = when (rotation and 3) {
-                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
-                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
-                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
-                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
-                }
-                SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
+                val (mappedX, mappedY) = GyroMath.tiltRemapAxes(rotation)
+                SensorManager.remapCoordinateSystem(
+                    rotationMatrix,
+                    mappedX.toSensorAxis(),
+                    mappedY.toSensorAxis(),
+                    remappedMatrix
+                )
                 SensorManager.getOrientation(remappedMatrix, orientationAngles)
                 val rawRoll = orientationAngles[2]
                 if (!rawRoll.isFinite()) return
@@ -359,6 +351,7 @@ class GamepadActivity : Activity(), SensorEventListener {
 
     private fun registerGyroSensorIfNeeded() {
         unregisterGyroSensor()
+        if (connectionOverlay.visibility == View.VISIBLE) return
         val mgr = sensorManager ?: return
         val sensor = when (prefs.gyroMode) {
             GyroMode.OFF -> null
@@ -371,6 +364,28 @@ class GamepadActivity : Activity(), SensorEventListener {
         } ?: return
 
         isSensorRegistered = mgr.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    private fun onConnectionOverlayClosed() {
+        pushExternalInputs()
+        registerGyroSensorIfNeeded()
+    }
+
+    private fun openFullSettings() {
+        clearExternalInputs()
+        canvasView.resetAllInputsAndNotify()
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+    }
+
+    private fun GyroMath.DisplayAxis.toSensorAxis(): Int = when (this) {
+        GyroMath.DisplayAxis.POS_X -> SensorManager.AXIS_X
+        GyroMath.DisplayAxis.POS_Y -> SensorManager.AXIS_Y
+        GyroMath.DisplayAxis.NEG_X -> SensorManager.AXIS_MINUS_X
+        GyroMath.DisplayAxis.NEG_Y -> SensorManager.AXIS_MINUS_Y
     }
 
     private fun unregisterGyroSensor() {

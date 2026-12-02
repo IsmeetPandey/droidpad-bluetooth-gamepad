@@ -8,6 +8,29 @@ import kotlin.math.abs
 object GyroMath {
 
     /**
+     * Display-aligned coordinate axes used to remap the rotation matrix in
+     * `SensorManager.remapCoordinateSystem` across Android display rotations.
+     */
+    enum class DisplayAxis {
+        POS_X,
+        POS_Y,
+        NEG_X,
+        NEG_Y
+    }
+
+    /**
+     * Returns the `(displayX, displayY)` sensor-axis mapping for `SensorManager.remapCoordinateSystem`
+     * matching `Surface.ROTATION_0` (0), `ROTATION_90` (1), `ROTATION_180` (2), `ROTATION_270` (3).
+     */
+    fun tiltRemapAxes(displayRotation: Int): Pair<DisplayAxis, DisplayAxis> =
+        when (displayRotation and 3) {
+            1 -> DisplayAxis.NEG_Y to DisplayAxis.POS_X
+            2 -> DisplayAxis.NEG_X to DisplayAxis.NEG_Y
+            3 -> DisplayAxis.POS_Y to DisplayAxis.NEG_X
+            else -> DisplayAxis.POS_X to DisplayAxis.POS_Y
+        }
+
+    /**
      * Remaps sensor-frame `(rawX, rawY)` into landscape/portrait display coordinates
      * matching `Surface.ROTATION_0` (0), `ROTATION_90` (1), `ROTATION_180` (2), `ROTATION_270` (3).
      */

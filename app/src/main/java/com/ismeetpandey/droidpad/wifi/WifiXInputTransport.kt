@@ -41,13 +41,17 @@ class WifiXInputTransport(
     @Volatile
     private var targetAddress: InetAddress? = null
 
+    @Volatile
     private var socket: DatagramSocket? = null
+    @Volatile
+    private var currentSessionActive: AtomicBoolean? = null
     private var rxThread: Thread? = null
     private var ioExecutor: ScheduledExecutorService? = null
 
     private var pendingState: GamepadState? = null
     private var pendingDeadzone: Float = 0f
     private var pendingFlushScheduled = false
+    @Volatile
     private var lastInputSentNs = 0L
 
     fun connect(host: DiscoveredHost) {
@@ -70,6 +74,8 @@ class WifiXInputTransport(
             onError("Failed to open UDP socket: ${e.message}")
             return
         }
+        val sessionActive = AtomicBoolean(true)
+        currentSessionActive = sessionActive
         socket = sock
         active.set(true)
 
@@ -80,19 +86,25 @@ class WifiXInputTransport(
 
         // Resolve target IP off the calling (UI) thread and send initial keepalive handshake.
         exec.execute {
-            if (!active.get()) return@execute
+            if (!sessionActive.get() || !active.get() || socket !== sock) return@execute
             try {
                 targetAddress = InetAddress.getByName(host.hostIp)
-                sendPacketInternal(GamepadState(), 0f, WifiXInputProtocol.FLAG_KEEPALIVE)
+                if (sessionActive.get() && active.get() && socket === sock) {
+                    sendPacketInternal(GamepadState(), 0f, WifiXInputProtocol.FLAG_KEEPALIVE)
+                }
             } catch (e: Exception) {
-                if (active.get()) {
+                if (sessionActive.get() && active.get() && socket === sock) {
                     onError("Invalid PC IP address: ${host.hostIp}")
                 }
             }
         }
 
         exec.scheduleAtFixedRate(
-            { sendKeepaliveIfActive() },
+            {
+                if (sessionActive.get() && active.get() && socket === sock) {
+                    sendKeepaliveIfActive()
+                }
+            },
             KEEPALIVE_INTERVAL_MS,
             KEEPALIVE_INTERVAL_MS,
             TimeUnit.MILLISECONDS
@@ -100,11 +112,11 @@ class WifiXInputTransport(
 
         rxThread = Thread({
             val rxBuf = ByteArray(64)
-            while (active.get()) {
-                val activeSock = socket ?: break
+            while (sessionActive.get() && active.get() && socket === sock) {
                 try {
                     val pkt = DatagramPacket(rxBuf, rxBuf.size)
-                    activeSock.receive(pkt)
+                    sock.receive(pkt)
+                    if (!sessionActive.get() || !active.get() || socket !== sock) break
                     val rumble = WifiXInputProtocol.parseRumblePacket(pkt.data, pkt.length)
                     if (rumble != null) {
                         onRumbleReceived(rumble)
@@ -112,7 +124,7 @@ class WifiXInputTransport(
                 } catch (_: SocketTimeoutException) {
                     // Normal poll tick.
                 } catch (e: Exception) {
-                    if (active.get()) {
+                    if (sessionActive.get() && active.get() && socket === sock) {
                         onError("Wi-Fi receive error: ${e.message ?: "closed"}")
                     }
                     break
@@ -176,6 +188,8 @@ class WifiXInputTransport(
             }
         }
         active.set(false)
+        currentSessionActive?.set(false)
+        currentSessionActive = null
         synchronized(pendingLock) {
             pendingState = null
             pendingFlushScheduled = false
@@ -226,7 +240,7 @@ class WifiXInputTransport(
                     onPacketSent()
                 }
             } catch (e: Exception) {
-                if (active.get()) {
+                if (active.get() && socket === sock) {
                     onError("UDP send failed: ${e.message ?: "network error"}")
                 }
             }

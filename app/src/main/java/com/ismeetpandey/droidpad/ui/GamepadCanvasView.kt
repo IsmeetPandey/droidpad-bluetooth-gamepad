@@ -49,13 +49,24 @@ class GamepadCanvasView @JvmOverloads constructor(
         const val ZONE_HUD_SETTINGS = 11
     }
 
-    private data class ButtonControl(
+    private class ButtonControl(
         val bit: Int,
         val rect: RectF,
         val isRound: Boolean,
-        val labelProvider: (ControllerProfile) -> String,
-        val colorProvider: (ControllerProfile) -> Int
-    )
+        private val labelProvider: (ControllerProfile) -> String,
+        private val colorProvider: (ControllerProfile) -> Int,
+        initialProfile: ControllerProfile
+    ) {
+        var btnLabel: String = labelProvider(initialProfile)
+            private set
+        var btnColor: Int = colorProvider(initialProfile)
+            private set
+
+        fun updateForProfile(profile: ControllerProfile) {
+            btnLabel = labelProvider(profile)
+            btnColor = colorProvider(profile)
+        }
+    }
 
     var onStateChanged: ((GamepadState) -> Unit)? = null
     var onHapticTick: (() -> Unit)? = null
@@ -219,7 +230,9 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
 
     fun setProfile(newProfile: ControllerProfile) {
+        if (profile == newProfile) return
         profile = newProfile
+        refreshButtonCaches()
         invalidate()
     }
 
@@ -259,8 +272,17 @@ class GamepadCanvasView @JvmOverloads constructor(
 
     fun updateConnectionHud(newSnapshot: HidServiceSnapshot) {
         snapshot = newSnapshot
-        profile = newSnapshot.activeProfile
+        if (profile != newSnapshot.activeProfile) {
+            profile = newSnapshot.activeProfile
+            refreshButtonCaches()
+        }
         invalidate()
+    }
+
+    private fun refreshButtonCaches() {
+        for (i in 0 until buttons.size) {
+            buttons[i].updateForProfile(profile)
+        }
     }
 
     fun setExternalInputs(
@@ -527,7 +549,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         labelProvider: (ControllerProfile) -> String,
         colorProvider: (ControllerProfile) -> Int
     ) {
-        buttons.add(ButtonControl(bit, RectF(left, top, right, bottom), false, labelProvider, colorProvider))
+        buttons.add(ButtonControl(bit, RectF(left, top, right, bottom), false, labelProvider, colorProvider, profile))
     }
 
     private fun addRoundButton(
@@ -544,7 +566,8 @@ class GamepadCanvasView @JvmOverloads constructor(
                 RectF(cx - radius, cy - radius, cx + radius, cy + radius),
                 true,
                 labelProvider,
-                colorProvider
+                colorProvider,
+                profile
             )
         )
     }
@@ -854,7 +877,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         for (i in 0 until buttons.size) {
             val btn = buttons[i]
             val pressed = (activeMask and (1 shl btn.bit)) != 0
-            val accent = btn.colorProvider(profile)
+            val accent = btn.btnColor
             fillSurfacePaint.color = if (pressed) accent else 0xFF111827.toInt()
             ringPaint.color = accent
 
@@ -870,7 +893,7 @@ class GamepadCanvasView @JvmOverloads constructor(
             textPaint.color = if (pressed) Color.BLACK else 0xFFE6EDF7.toInt()
             textPaint.textSize = btn.rect.height() * 0.38f
             val yOffset = (textPaint.descent() + textPaint.ascent()) * 0.5f
-            canvas.drawText(btn.labelProvider(profile), btn.rect.centerX(), btn.rect.centerY() - yOffset, textPaint)
+            canvas.drawText(btn.btnLabel, btn.rect.centerX(), btn.rect.centerY() - yOffset, textPaint)
         }
         fillSurfacePaint.color = 0xFF111827.toInt()
     }
@@ -1118,16 +1141,15 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
 
     private fun computeAnalogTriggerValue(slot: Int, rect: RectF, y: Float, isDown: Boolean): Float {
+        if (isTallPedalMode && rect.height() > 1f) {
+            return ((rect.bottom - y) / rect.height()).coerceIn(0.05f, 1.0f)
+        }
         if (isDown || !pointerMovedBeyondSlop[slot]) {
             return 1.0f
         }
-        return if (isTallPedalMode && rect.height() > 1f) {
-            ((rect.bottom - y) / rect.height()).coerceIn(0.05f, 1.0f)
-        } else {
-            val dragSpan = max(rect.height(), unitSize * 1.9f)
-            val deltaDown = (y - pointerDownY[slot]).coerceAtLeast(0f)
-            (1.0f - (deltaDown / dragSpan) * 0.95f).coerceIn(0.05f, 1.0f)
-        }
+        val dragSpan = max(rect.height(), unitSize * 1.9f)
+        val deltaDown = (y - pointerDownY[slot]).coerceAtLeast(0f)
+        return (1.0f - (deltaDown / dragSpan) * 0.95f).coerceIn(0.05f, 1.0f)
     }
 
     private fun recomputeFromActivePointers(event: MotionEvent, skipPointerId: Int) {

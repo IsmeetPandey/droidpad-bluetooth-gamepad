@@ -1,3 +1,4 @@
+import socket
 import struct
 from pathlib import Path
 import sys
@@ -6,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import receiver as receiver_mod
 from protocol import FLAG_DISCONNECT, FLAG_INPUT, FLAG_KEEPALIVE, PACKET_VERSION
 from receiver import DroidPadReceiver, ViGEmXInputBackend
 
@@ -145,3 +147,48 @@ def test_vigem_backend_missing_dependency_guidance(monkeypatch):
     msg = str(exc_info.value)
     assert "vgamepad" in msg
     assert "ViGEmBus" in msg
+
+
+def test_serve_forever_cleans_up_sockets_and_backend_on_bind_failure(monkeypatch):
+    created_sockets = []
+    real_socket = socket.socket
+
+    class FailingBindSocket:
+        def __init__(self, *args, **kwargs):
+            self._inner = real_socket(*args, **kwargs)
+            self.closed = False
+            created_sockets.append(self)
+
+        def setsockopt(self, *args, **kwargs):
+            return self._inner.setsockopt(*args, **kwargs)
+
+        def settimeout(self, *args, **kwargs):
+            return self._inner.settimeout(*args, **kwargs)
+
+        def bind(self, addr):
+            if len(created_sockets) == 2:
+                raise OSError("Address already in use")
+            return self._inner.bind(addr)
+
+        def close(self):
+            self.closed = True
+            return self._inner.close()
+
+    monkeypatch.setattr(receiver_mod.socket, "socket", FailingBindSocket)
+
+    backend = FakeXInputBackend()
+    rx = DroidPadReceiver(
+        backend=backend,
+        pc_name="TEST-PC",
+        data_port=0,
+        discovery_port=41891,
+    )
+
+    with pytest.raises(OSError, match="Address already in use"):
+        rx.serve_forever()
+
+    assert len(created_sockets) == 2
+    assert all(sock.closed for sock in created_sockets)
+    assert rx._data_sock is None
+    assert rx._disc_sock is None
+    assert backend.closed is True

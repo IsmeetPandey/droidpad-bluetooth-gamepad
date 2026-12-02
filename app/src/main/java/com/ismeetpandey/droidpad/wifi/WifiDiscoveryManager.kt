@@ -7,8 +7,10 @@ import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Listens for `DROIDPAD_XINPUT_V2` LAN beacons on UDP port 41891 and emits `DROIDPAD_DISCOVER_V2`
@@ -26,6 +28,7 @@ class WifiDiscoveryManager(
 
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
+    private val sessionGen = AtomicLong(0L)
     private val lockGuard = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
     @Volatile
@@ -35,19 +38,33 @@ class WifiDiscoveryManager(
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        acquireMulticastLock()
-        listenThread = Thread({
+        val gen = sessionGen.incrementAndGet()
+        val lock = acquireMulticastLock()
+        val thread = Thread({
             val buf = ByteArray(512)
+            var localSock: DatagramSocket? = null
             try {
-                val sock = DatagramSocket(WifiXInputProtocol.DISCOVERY_PORT).apply {
-                    broadcast = true
+                if (!running.get() || sessionGen.get() != gen) return@Thread
+                val sock = DatagramSocket(null).apply {
                     reuseAddress = true
+                    broadcast = true
                     soTimeout = SOCKET_TIMEOUT_MS
+                    bind(InetSocketAddress(WifiXInputProtocol.DISCOVERY_PORT))
                 }
-                socket = sock
+                localSock = sock
+                val registered = synchronized(lockGuard) {
+                    if (running.get() && sessionGen.get() == gen) {
+                        socket = sock
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!registered) return@Thread
+
                 sendProbePacket(sock)
                 var lastProbeMs = System.currentTimeMillis()
-                while (running.get()) {
+                while (running.get() && sessionGen.get() == gen) {
                     val now = System.currentTimeMillis()
                     if (now - lastProbeMs >= PROBE_INTERVAL_MS) {
                         sendProbePacket(sock)
@@ -56,6 +73,7 @@ class WifiDiscoveryManager(
                     try {
                         val packet = DatagramPacket(buf, buf.size)
                         sock.receive(packet)
+                        if (!running.get() || sessionGen.get() != gen) break
                         val senderIp = packet.address?.hostAddress ?: continue
                         val payload = String(packet.data, 0, packet.length, Charsets.UTF_8)
                         val host = WifiXInputProtocol.parseDiscoveryBeacon(payload, senderIp)
@@ -67,22 +85,40 @@ class WifiDiscoveryManager(
                     }
                 }
             } catch (e: Exception) {
-                if (running.get()) {
+                if (running.get() && sessionGen.get() == gen) {
                     onError("LAN discovery unavailable: ${e.message ?: "socket error"}")
                 }
             } finally {
-                closeSocketQuietly()
-                releaseMulticastLock()
-                running.set(false)
+                runCatching { localSock?.close() }
+                releaseMulticastLock(lock)
+                synchronized(lockGuard) {
+                    if (sessionGen.get() == gen) {
+                        if (socket === localSock) {
+                            socket = null
+                        }
+                        if (listenThread === Thread.currentThread()) {
+                            listenThread = null
+                        }
+                        running.set(false)
+                    }
+                }
             }
         }, "DroidPad-WifiDiscovery").apply {
             isDaemon = true
-            start()
+        }
+        synchronized(lockGuard) {
+            if (running.get() && sessionGen.get() == gen) {
+                listenThread = thread
+                thread.start()
+            } else {
+                releaseMulticastLock(lock)
+            }
         }
     }
 
     fun probeNow() {
         val sock = socket ?: return
+        if (!running.get()) return
         Thread({
             runCatching { sendProbePacket(sock) }
         }, "DroidPad-WifiProbe").apply {
@@ -92,11 +128,22 @@ class WifiDiscoveryManager(
     }
 
     fun stop() {
-        running.set(false)
-        closeSocketQuietly()
-        listenThread?.interrupt()
-        listenThread = null
-        releaseMulticastLock()
+        val sockToClose: DatagramSocket?
+        val threadToInterrupt: Thread?
+        val lockToRelease: WifiManager.MulticastLock?
+        synchronized(lockGuard) {
+            sessionGen.incrementAndGet()
+            running.set(false)
+            sockToClose = socket
+            socket = null
+            threadToInterrupt = listenThread
+            listenThread = null
+            lockToRelease = multicastLock
+            multicastLock = null
+        }
+        runCatching { sockToClose?.close() }
+        threadToInterrupt?.interrupt()
+        releaseMulticastLock(lockToRelease)
     }
 
     private fun sendProbePacket(sock: DatagramSocket) {
@@ -106,31 +153,33 @@ class WifiDiscoveryManager(
         runCatching { sock.send(pkt) }
     }
 
-    private fun acquireMulticastLock() {
+    private fun acquireMulticastLock(): WifiManager.MulticastLock? {
         synchronized(lockGuard) {
-            if (multicastLock?.isHeld == true) return
-            runCatching {
-                val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val existing = multicastLock
+            if (existing?.isHeld == true) return existing
+            return runCatching {
+                val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
                 val lock = wm.createMulticastLock("DroidPadDiscovery").apply {
                     setReferenceCounted(false)
                     acquire()
                 }
                 multicastLock = lock
-            }
+                lock
+            }.getOrNull()
         }
     }
 
-    private fun releaseMulticastLock() {
+    private fun releaseMulticastLock(lock: WifiManager.MulticastLock?) {
+        if (lock == null) return
         synchronized(lockGuard) {
             runCatching {
-                multicastLock?.takeIf { it.isHeld }?.release()
+                if (lock.isHeld) {
+                    lock.release()
+                }
             }
-            multicastLock = null
+            if (multicastLock === lock) {
+                multicastLock = null
+            }
         }
-    }
-
-    private fun closeSocketQuietly() {
-        runCatching { socket?.close() }
-        socket = null
     }
 }

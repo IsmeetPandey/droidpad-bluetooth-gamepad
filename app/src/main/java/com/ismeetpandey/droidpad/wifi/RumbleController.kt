@@ -29,6 +29,9 @@ class RumbleController(context: Context) {
     @Volatile
     private var lastVibrateMs = 0L
 
+    @Volatile
+    private var isVibrating = false
+
     fun applyRumble(feedback: RumbleFeedback, enabled: Boolean) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
@@ -51,11 +54,14 @@ class RumbleController(context: Context) {
         val amplitude = combined.coerceIn(1, 255)
         runCatching {
             vib.vibrate(VibrationEffect.createOneShot(RUMBLE_DURATION_MS, amplitude))
+            isVibrating = true
         }
     }
 
     fun stop() {
         lastVibrateMs = 0L
+        if (!isVibrating) return
+        isVibrating = false
         runCatching { vibrator?.cancel() }
     }
 }

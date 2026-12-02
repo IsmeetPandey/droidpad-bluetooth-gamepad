@@ -72,6 +72,7 @@ class MainActivity : Activity() {
 
     private var hidService: HidGamepadService? = null
     private var isBound = false
+    private var isActivityResumed = false
     private val transportCardViews = mutableMapOf<TransportMode, LinearLayout>()
     private val layoutCardViews = mutableMapOf<ControlLayout, LinearLayout>()
     private val profileCardViews = mutableMapOf<ControllerProfile, LinearLayout>()
@@ -89,7 +90,7 @@ class MainActivity : Activity() {
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
                 svc.addListener(snapshotListener)
                 svc.refreshEnvironmentAndRegister()
-                if (prefs.transportMode == TransportMode.WIFI_XINPUT) {
+                if (isActivityResumed && prefs.transportMode == TransportMode.WIFI_XINPUT) {
                     svc.startWifiDiscovery()
                 }
             }
@@ -108,7 +109,10 @@ class MainActivity : Activity() {
 
         val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
         if (!openSettings && prefs.instantLaunchEnabled && canStartActiveTransport()) {
-            startActivity(Intent(this, GamepadActivity::class.java))
+            startActivity(
+                Intent(this, GamepadActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
             finish()
             return
         }
@@ -161,15 +165,25 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         if (!::tvStatusTitle.isInitialized) return
         updatePermissionCardVisibility()
         startHidForegroundServiceIfPermitted()
         hidService?.refreshEnvironmentAndRegister()
+        if (prefs.transportMode == TransportMode.WIFI_XINPUT) {
+            hidService?.startWifiDiscovery()
+        }
         highlightSelectedTransport(prefs.transportMode)
         highlightSelectedLayout(prefs.controlLayout)
         highlightSelectedProfile(prefs.profile)
         highlightGyroMode(prefs.gyroMode)
         updateTransportHostCardVisibility(prefs.transportMode)
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        hidService?.stopWifiDiscovery()
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -193,9 +207,22 @@ class MainActivity : Activity() {
             hidService?.refreshEnvironmentAndRegister()
             val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
             if (!openSettings && prefs.instantLaunchEnabled && canStartActiveTransport()) {
-                startActivity(Intent(this, GamepadActivity::class.java))
+                startActivity(
+                    Intent(this, GamepadActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
                 finish()
             }
+        }
+    }
+
+    private fun launchGamepad() {
+        startActivity(
+            Intent(this, GamepadActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+            finish()
         }
     }
 
@@ -289,7 +316,7 @@ class MainActivity : Activity() {
             hidService?.refreshEnvironmentAndRegister()
         }
         findViewById<Button>(R.id.btnLaunchGamepad).setOnClickListener {
-            startActivity(Intent(this, GamepadActivity::class.java))
+            launchGamepad()
         }
 
         btnMainGyroOff.setOnClickListener { selectGyroMode(GyroMode.OFF) }

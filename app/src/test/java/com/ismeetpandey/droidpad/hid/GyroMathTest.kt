@@ -72,4 +72,29 @@ class GyroMathTest {
         assertEquals(0.4f, GyroMath.mergeStickAxis(0.4f, Float.NaN), 1e-5f)
         assertEquals(0f, GyroMath.mergeStickAxis(Float.NaN, Float.NEGATIVE_INFINITY), 1e-5f)
     }
+
+    @Test
+    fun tiltRemapAxes_mapsAllFourRotationsCorrectly() {
+        assertEquals(
+            GyroMath.DisplayAxis.POS_X to GyroMath.DisplayAxis.POS_Y,
+            GyroMath.tiltRemapAxes(0)
+        )
+        assertEquals(
+            GyroMath.DisplayAxis.NEG_Y to GyroMath.DisplayAxis.POS_X,
+            GyroMath.tiltRemapAxes(1)
+        )
+        assertEquals(
+            GyroMath.DisplayAxis.NEG_X to GyroMath.DisplayAxis.NEG_Y,
+            GyroMath.tiltRemapAxes(2)
+        )
+        assertEquals(
+            GyroMath.DisplayAxis.POS_Y to GyroMath.DisplayAxis.NEG_X,
+            GyroMath.tiltRemapAxes(3)
+        )
+        // Wraps cleanly via `and 3`
+        assertEquals(
+            GyroMath.DisplayAxis.POS_X to GyroMath.DisplayAxis.POS_Y,
+            GyroMath.tiltRemapAxes(4)
+        )
+    }
 }

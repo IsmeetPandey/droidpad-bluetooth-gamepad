@@ -210,22 +210,22 @@ class DroidPadReceiver:
             self.backend.reset()
 
     def serve_forever(self) -> None:
-        self._data_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._data_sock.bind(("0.0.0.0", self.data_port))
-        self._data_sock.settimeout(0.25)
-
-        self._disc_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._disc_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        self._disc_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._disc_sock.bind(("0.0.0.0", self.discovery_port))
-        self._disc_sock.settimeout(0.5)
-
-        self._running = True
-        disc_thread = threading.Thread(target=self._discovery_loop, daemon=True)
-        disc_thread.start()
-
-        print(f"[DroidPad XInput Bridge] Ready as '{self.pc_name}' on UDP :{self.data_port} (discovery :{self.discovery_port})")
         try:
+            self._data_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self._data_sock.bind(("0.0.0.0", self.data_port))
+            self._data_sock.settimeout(0.25)
+
+            self._disc_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self._disc_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            self._disc_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self._disc_sock.bind(("0.0.0.0", self.discovery_port))
+            self._disc_sock.settimeout(0.5)
+
+            self._running = True
+            disc_thread = threading.Thread(target=self._discovery_loop, daemon=True)
+            disc_thread.start()
+
+            print(f"[DroidPad XInput Bridge] Ready as '{self.pc_name}' on UDP :{self.data_port} (discovery :{self.discovery_port})")
             while self._running:
                 try:
                     data, addr = self._data_sock.recvfrom(256)
