@@ -1,0 +1,134 @@
+package com.ismeetpandey.droidpad.bluetooth
+
+import com.ismeetpandey.droidpad.hid.ControllerProfile
+
+/**
+ * Pure Kotlin state machine governing Bluetooth HID readiness, SDP registration,
+ * profile switching, and host connection transitions.
+ */
+class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIVERSAL_XBOX) {
+
+    var state: HidConnectionState = HidConnectionState.REGISTERING
+        private set
+
+    var activeProfile: ControllerProfile = initialProfile
+        private set
+
+    var connectedDeviceName: String? = null
+        private set
+
+    var connectedDeviceAddress: String? = null
+        private set
+
+    var errorMessage: String? = null
+        private set
+
+    fun evaluateEnvironment(
+        btSupported: Boolean,
+        btEnabled: Boolean,
+        hasPermissions: Boolean
+    ): HidConnectionState {
+        errorMessage = null
+        state = when {
+            !btSupported -> {
+                clearConnectedDevice()
+                HidConnectionState.UNSUPPORTED
+            }
+            !hasPermissions -> {
+                clearConnectedDevice()
+                HidConnectionState.PERMISSION_REQUIRED
+            }
+            !btEnabled -> {
+                clearConnectedDevice()
+                HidConnectionState.BT_DISABLED
+            }
+            state == HidConnectionState.CONNECTED ||
+                state == HidConnectionState.CONNECTING ||
+                state == HidConnectionState.READY -> state
+            else -> HidConnectionState.REGISTERING
+        }
+        return state
+    }
+
+    fun onProfileSwapRequested(profile: ControllerProfile): HidConnectionState {
+        activeProfile = profile
+        errorMessage = null
+        clearConnectedDevice()
+        state = HidConnectionState.REGISTERING
+        return state
+    }
+
+    fun onAppRegistered(success: Boolean): HidConnectionState {
+        if (success) {
+            errorMessage = null
+            if (state != HidConnectionState.CONNECTED) {
+                state = HidConnectionState.READY
+            }
+        } else {
+            clearConnectedDevice()
+            errorMessage = "Failed to register Bluetooth HID SDP record"
+            state = HidConnectionState.ERROR
+        }
+        return state
+    }
+
+    fun onAppUnregistered(): HidConnectionState {
+        clearConnectedDevice()
+        if (state != HidConnectionState.BT_DISABLED &&
+            state != HidConnectionState.PERMISSION_REQUIRED &&
+            state != HidConnectionState.UNSUPPORTED
+        ) {
+            state = HidConnectionState.REGISTERING
+        }
+        return state
+    }
+
+    fun onConnectRequested(deviceName: String?, deviceAddress: String): HidConnectionState {
+        errorMessage = null
+        connectedDeviceName = deviceName ?: deviceAddress
+        connectedDeviceAddress = deviceAddress
+        state = HidConnectionState.CONNECTING
+        return state
+    }
+
+    fun onDeviceConnectionChanged(
+        deviceName: String?,
+        deviceAddress: String?,
+        connected: Boolean,
+        connecting: Boolean = false
+    ): HidConnectionState {
+        errorMessage = null
+        when {
+            connected -> {
+                connectedDeviceName = deviceName ?: deviceAddress ?: "Bluetooth Host"
+                connectedDeviceAddress = deviceAddress
+                state = HidConnectionState.CONNECTED
+            }
+            connecting -> {
+                connectedDeviceName = deviceName ?: deviceAddress
+                connectedDeviceAddress = deviceAddress
+                state = HidConnectionState.CONNECTING
+            }
+            else -> {
+                clearConnectedDevice()
+                if (state == HidConnectionState.CONNECTED || state == HidConnectionState.CONNECTING) {
+                    state = HidConnectionState.READY
+                }
+            }
+        }
+        return state
+    }
+
+    fun onError(message: String): HidConnectionState {
+        errorMessage = message
+        state = HidConnectionState.ERROR
+        return state
+    }
+
+    fun canSendReports(): Boolean = state == HidConnectionState.CONNECTED
+
+    private fun clearConnectedDevice() {
+        connectedDeviceName = null
+        connectedDeviceAddress = null
+    }
+}

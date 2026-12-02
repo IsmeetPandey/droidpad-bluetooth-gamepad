@@ -1,0 +1,107 @@
+package com.ismeetpandey.droidpad.bluetooth
+
+import com.ismeetpandey.droidpad.hid.ControllerProfile
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HidStateMachineTest {
+
+    @Test
+    fun evaluateEnvironment_returnsGatedStatesBeforeRegistering() {
+        val sm = HidStateMachine()
+        assertEquals(HidConnectionState.UNSUPPORTED, sm.evaluateEnvironment(false, true, true))
+        assertEquals(HidConnectionState.PERMISSION_REQUIRED, sm.evaluateEnvironment(true, true, false))
+        assertEquals(HidConnectionState.BT_DISABLED, sm.evaluateEnvironment(true, false, true))
+        assertEquals(HidConnectionState.REGISTERING, sm.evaluateEnvironment(true, true, true))
+    }
+
+    @Test
+    fun registrationAndDeviceConnectionLifecycle_transitionsCleanly() {
+        val sm = HidStateMachine(ControllerProfile.UNIVERSAL_XBOX)
+        sm.evaluateEnvironment(true, true, true)
+
+        assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
+        assertFalse(sm.canSendReports())
+
+        assertEquals(HidConnectionState.CONNECTING, sm.onConnectRequested("My-Laptop", "AA:BB:CC:DD:EE:FF"))
+        assertEquals("My-Laptop", sm.connectedDeviceName)
+        assertEquals("AA:BB:CC:DD:EE:FF", sm.connectedDeviceAddress)
+        assertFalse(sm.canSendReports())
+
+        assertEquals(
+            HidConnectionState.CONNECTED,
+            sm.onDeviceConnectionChanged("My-Laptop", "AA:BB:CC:DD:EE:FF", connected = true)
+        )
+        assertTrue(sm.canSendReports())
+
+        assertEquals(
+            HidConnectionState.READY,
+            sm.onDeviceConnectionChanged("My-Laptop", "AA:BB:CC:DD:EE:FF", connected = false)
+        )
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+        assertFalse(sm.canSendReports())
+    }
+
+    @Test
+    fun profileSwap_clearsErrorAndEntersRegistering() {
+        val sm = HidStateMachine()
+        sm.onError("SDP busy")
+        assertEquals(HidConnectionState.ERROR, sm.state)
+
+        assertEquals(HidConnectionState.REGISTERING, sm.onProfileSwapRequested(ControllerProfile.SWITCH_STYLE))
+        assertEquals(ControllerProfile.SWITCH_STYLE, sm.activeProfile)
+        assertNull(sm.errorMessage)
+    }
+
+    @Test
+    fun failedRegistration_entersErrorState() {
+        val sm = HidStateMachine()
+        assertEquals(HidConnectionState.ERROR, sm.onAppRegistered(false))
+        assertFalse(sm.canSendReports())
+    }
+
+    @Test
+    fun onAppUnregistered_preservesGatedStatesAndResetsActiveStateToRegistering() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+        assertEquals(HidConnectionState.REGISTERING, sm.onAppUnregistered())
+
+        sm.evaluateEnvironment(true, false, true)
+        assertEquals(HidConnectionState.BT_DISABLED, sm.onAppUnregistered())
+
+        sm.evaluateEnvironment(true, true, false)
+        assertEquals(HidConnectionState.PERMISSION_REQUIRED, sm.onAppUnregistered())
+
+        sm.evaluateEnvironment(false, true, true)
+        assertEquals(HidConnectionState.UNSUPPORTED, sm.onAppUnregistered())
+    }
+
+    @Test
+    fun onConnectRequested_fallsBackToAddressWhenNameIsNull() {
+        val sm = HidStateMachine()
+        sm.onAppRegistered(true)
+        sm.onConnectRequested(null, "11:22:33:44:55:66")
+        assertEquals(HidConnectionState.CONNECTING, sm.state)
+        assertEquals("11:22:33:44:55:66", sm.connectedDeviceName)
+        assertEquals("11:22:33:44:55:66", sm.connectedDeviceAddress)
+    }
+
+    @Test
+    fun evaluateEnvironment_preservesConnectingReadyAndConnectedWhenEnvIsValid() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+        assertEquals(HidConnectionState.READY, sm.evaluateEnvironment(true, true, true))
+
+        sm.onConnectRequested("Host", "AA:BB:CC:DD:EE:01")
+        assertEquals(HidConnectionState.CONNECTING, sm.evaluateEnvironment(true, true, true))
+
+        sm.onDeviceConnectionChanged("Host", "AA:BB:CC:DD:EE:01", connected = true)
+        assertEquals(HidConnectionState.CONNECTED, sm.evaluateEnvironment(true, true, true))
+    }
+}
