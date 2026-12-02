@@ -1,0 +1,118 @@
+package com.ismeetpandey.droidpad.hid
+
+/**
+ * Supported virtual controller profiles defining Bluetooth SDP identity,
+ * UI accent palette, and face/shoulder button labels.
+ */
+enum class ControllerProfile(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val sdpName: String,
+    val sdpDescription: String,
+    val sdpProvider: String,
+    val accentColorHex: Int,
+    val secondaryColorHex: Int,
+    val southLabel: String,
+    val eastLabel: String,
+    val westLabel: String,
+    val northLabel: String,
+    val l1Label: String,
+    val r1Label: String,
+    val l2Label: String,
+    val r2Label: String,
+    val selectLabel: String,
+    val startLabel: String,
+    val homeLabel: String
+) {
+    UNIVERSAL_XBOX(
+        id = "UNIVERSAL_XBOX",
+        displayName = "Universal Xbox",
+        subtitle = "PC, Steam & Cloud Gaming (A/B/X/Y)",
+        sdpName = "DroidPad Xbox Wireless",
+        sdpDescription = "Wireless Gamepad",
+        sdpProvider = "DroidPad",
+        accentColorHex = 0xFF107C10.toInt(),
+        secondaryColorHex = 0xFF00E5FF.toInt(),
+        southLabel = "A",
+        eastLabel = "B",
+        westLabel = "X",
+        northLabel = "Y",
+        l1Label = "LB",
+        r1Label = "RB",
+        l2Label = "LT",
+        r2Label = "RT",
+        selectLabel = "View",
+        startLabel = "Menu",
+        homeLabel = "Guide"
+    ),
+    PLAYSTATION_STYLE(
+        id = "PLAYSTATION_STYLE",
+        displayName = "PlayStation Style",
+        subtitle = "DualShock / DualSense Layout (✕ ○ □ △)",
+        sdpName = "Wireless Controller",
+        sdpDescription = "PlayStation-Style Wireless Controller",
+        sdpProvider = "DroidPad",
+        accentColorHex = 0xFF0070D1.toInt(),
+        secondaryColorHex = 0xFF38BDF8.toInt(),
+        southLabel = "✕",
+        eastLabel = "○",
+        westLabel = "□",
+        northLabel = "△",
+        l1Label = "L1",
+        r1Label = "R1",
+        l2Label = "L2",
+        r2Label = "R2",
+        selectLabel = "Share",
+        startLabel = "Options",
+        homeLabel = "PS"
+    ),
+    SWITCH_STYLE(
+        id = "SWITCH_STYLE",
+        displayName = "Switch Pro Style",
+        subtitle = "Swapped B/A & Y/X Face Layout",
+        sdpName = "Pro Controller",
+        sdpDescription = "Nintendo Pro Layout Controller",
+        sdpProvider = "DroidPad",
+        accentColorHex = 0xFFE60012.toInt(),
+        secondaryColorHex = 0xFFFF5252.toInt(),
+        southLabel = "B",
+        eastLabel = "A",
+        westLabel = "Y",
+        northLabel = "X",
+        l1Label = "L",
+        r1Label = "R",
+        l2Label = "ZL",
+        r2Label = "ZR",
+        selectLabel = "-",
+        startLabel = "+",
+        homeLabel = "Home"
+    ),
+    MOBILE_ARCADE(
+        id = "MOBILE_ARCADE",
+        displayName = "Mobile & Arcade",
+        subtitle = "High-Contrast Emulators & Racing",
+        sdpName = "DroidPad Turbo",
+        sdpDescription = "Arcade & Mobile HID Pad",
+        sdpProvider = "DroidPad",
+        accentColorHex = 0xFFFF9800.toInt(),
+        secondaryColorHex = 0xFFFFD54F.toInt(),
+        southLabel = "A",
+        eastLabel = "B",
+        westLabel = "X",
+        northLabel = "Y",
+        l1Label = "L1",
+        r1Label = "R1",
+        l2Label = "L2",
+        r2Label = "R2",
+        selectLabel = "Coin",
+        startLabel = "Start",
+        homeLabel = "Menu"
+    );
+
+    companion object {
+        /** Resolves a [ControllerProfile] by [id], defaulting to [UNIVERSAL_XBOX]. */
+        fun fromId(id: String?): ControllerProfile =
+            values().firstOrNull { it.id == id } ?: UNIVERSAL_XBOX
+    }
+}

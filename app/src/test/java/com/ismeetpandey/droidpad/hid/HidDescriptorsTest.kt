@@ -1,0 +1,65 @@
+package com.ismeetpandey.droidpad.hid
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HidDescriptorsTest {
+
+    @Test
+    fun descriptor_startsWithGamepadApplicationCollectionAndReportId1() {
+        val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
+        assertTrue(d.size > 20)
+        assertEquals(0x05.toByte(), d[0])
+        assertEquals(0x01.toByte(), d[1])
+        assertEquals(0x09.toByte(), d[2])
+        assertEquals(0x05.toByte(), d[3])
+        assertEquals(0xA1.toByte(), d[4])
+        assertEquals(0x01.toByte(), d[5])
+        assertEquals(0x85.toByte(), d[6])
+        assertEquals(0x01.toByte(), d[7])
+        assertEquals(0xC0.toByte(), d.last())
+    }
+
+    @Test
+    fun descriptor_declaresExactly72InputBitsFor9ByteReport() {
+        val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
+        var reportSize = 0
+        var reportCount = 0
+        var totalInputBits = 0
+        var i = 0
+        while (i < d.size) {
+            val prefix = d[i].toInt() and 0xFF
+            val sizeCode = prefix and 0x03
+            val dataLen = if (sizeCode == 3) 4 else sizeCode
+            val type = (prefix shr 2) and 0x03
+            val tag = (prefix shr 4) and 0x0F
+
+            var value = 0
+            for (b in 0 until dataLen) {
+                value = value or ((d[i + 1 + b].toInt() and 0xFF) shl (8 * b))
+            }
+
+            if (type == 1 && tag == 7) reportSize = value       // Report Size
+            if (type == 1 && tag == 9) reportCount = value      // Report Count
+            if (type == 0 && tag == 8) totalInputBits += reportSize * reportCount // Input
+
+            i += 1 + dataLen
+        }
+        assertEquals(72, totalInputBits)
+        assertEquals(HidDescriptors.REPORT_BYTE_LENGTH * 8, totalInputBits)
+    }
+
+    @Test
+    fun profiles_containDistinctIdsAndExpectedSwitchSwap() {
+        assertEquals(4, ControllerProfile.values().size)
+        assertEquals("A", ControllerProfile.UNIVERSAL_XBOX.southLabel)
+        assertEquals("B", ControllerProfile.SWITCH_STYLE.southLabel)
+        assertEquals("A", ControllerProfile.SWITCH_STYLE.eastLabel)
+        assertEquals("Y", ControllerProfile.SWITCH_STYLE.westLabel)
+        assertEquals("X", ControllerProfile.SWITCH_STYLE.northLabel)
+        assertEquals("✕", ControllerProfile.PLAYSTATION_STYLE.southLabel)
+        assertEquals(ControllerProfile.PLAYSTATION_STYLE, ControllerProfile.fromId("PLAYSTATION_STYLE"))
+        assertEquals(ControllerProfile.UNIVERSAL_XBOX, ControllerProfile.fromId("unknown"))
+    }
+}
