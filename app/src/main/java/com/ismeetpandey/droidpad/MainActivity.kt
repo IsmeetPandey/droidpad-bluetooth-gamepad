@@ -143,8 +143,9 @@ class MainActivity : Activity() {
             requestMissingPermissions()
         }
         findViewById<Button>(R.id.btnDiscoverable).setOnClickListener {
-            if (missingPermissions().isNotEmpty()) {
-                requestMissingPermissions()
+            val missingBt = missingBluetoothPermissions()
+            if (missingBt.isNotEmpty()) {
+                ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
                 return@setOnClickListener
             }
             val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
@@ -301,18 +302,28 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun requiredRuntimePermissions(): Array<String> {
+    private fun requiredBluetoothPermissions(): Array<String> {
         val list = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             list += Manifest.permission.BLUETOOTH_CONNECT
             list += Manifest.permission.BLUETOOTH_ADVERTISE
             list += Manifest.permission.BLUETOOTH_SCAN
         }
+        return list.toTypedArray()
+    }
+
+    private fun requiredRuntimePermissions(): Array<String> {
+        val list = requiredBluetoothPermissions().toMutableList()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list += Manifest.permission.POST_NOTIFICATIONS
         }
         return list.toTypedArray()
     }
+
+    private fun missingBluetoothPermissions(): Array<String> =
+        requiredBluetoothPermissions().filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }.toTypedArray()
 
     private fun missingPermissions(): Array<String> =
         requiredRuntimePermissions().filter {
@@ -320,8 +331,8 @@ class MainActivity : Activity() {
         }.toTypedArray()
 
     private fun updatePermissionCardVisibility() {
-        val missing = missingPermissions()
-        cardPermissions.visibility = if (missing.isEmpty()) View.GONE else View.VISIBLE
+        val missingBt = missingBluetoothPermissions()
+        cardPermissions.visibility = if (missingBt.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun requestMissingPermissions() {

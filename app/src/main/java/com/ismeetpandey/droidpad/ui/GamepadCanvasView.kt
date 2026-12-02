@@ -250,7 +250,9 @@ class GamepadCanvasView @JvmOverloads constructor(
         dotPaint.color = when (snapshot.state) {
             HidConnectionState.CONNECTED -> 0xFF10B981.toInt()
             HidConnectionState.CONNECTING, HidConnectionState.REGISTERING -> 0xFFF59E0B.toInt()
-            HidConnectionState.ERROR, HidConnectionState.BT_DISABLED -> 0xFFEF4444.toInt()
+            HidConnectionState.ERROR,
+            HidConnectionState.BT_DISABLED,
+            HidConnectionState.UNSUPPORTED -> 0xFFEF4444.toInt()
             else -> 0xFF00E5FF.toInt()
         }
         val dotR = 9f

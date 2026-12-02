@@ -24,11 +24,11 @@ Grab the signed release build directly from GitHub:
 
 ## Key Features
 
-- **Zero PC Software / Zero Root:** Uses Android's built-in `BluetoothHidDevice` profile (`SUBCLASS1_GAMEPAD`)—your PC sees a genuine Bluetooth wireless gamepad.
+- **Zero PC Software / Zero Root:** Uses Android's built-in `BluetoothHidDevice` profile (`SUBCLASS2_GAMEPAD`)—your PC sees a genuine Bluetooth wireless gamepad.
 - **Zero-Allocation Hot Path:** Pre-allocated 9-byte report buffers (`HidReportEncoder.encodeInto`) with `NaN`/non-finite clamping and thread-safe `GET_REPORT` reply support.
 - **Multi-Touch OLED Gamepad Canvas:** Custom dark OLED `GamepadCanvasView` supporting simultaneous dual-stick tracking, 8-way D-pad hat switch, face buttons, L1/R1 bumpers, L2/R2 triggers, L3/R3 stick clicks, and Select/Home/Start controls.
 - **4 Hot-Swappable Controller Profiles:** Switch Bluetooth SDP identity, button labels, and UI accent colors on the fly via `ControllerProfile`.
-- **Configurable Radial Deadzone & Haptics:** Smooth radial stick deadzone rescaling (`0%`–`35%`, persisted via `PrefsStore`) and optional tactile vibration feedback.
+- **Configurable Radial Deadzone & Haptics:** Smooth radial stick deadzone rescaling (`5%`–`30%`, persisted via `PrefsStore`) and optional tactile vibration feedback.
 - **Foreground Service Stability:** `HidGamepadService` runs as a `connectedDevice` foreground service with a live Disconnect notification action and live report rate (`Hz`) HUD telemetry.
 
 ---

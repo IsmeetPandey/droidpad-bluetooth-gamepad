@@ -236,7 +236,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="• Works driver-free on Windows 10/11, Steam Input, Linux, macOS, Android TV &amp; iPadOS.\n• Tap Make Discoverable, pair from your laptop Bluetooth settings, then tap Connect.\n• Note: Physical PS4/PS5, Xbox &amp; Switch consoles enforce hardware auth chips and block unauthenticated third-party Bluetooth controllers."
+                    android:text="• Works driver-free on Windows 10/11, Steam Input, Linux, macOS &amp; Android TV (partial/limited on iOS/iPadOS).\n• Tap Make Discoverable, pair from your laptop Bluetooth settings, then tap Connect.\n• Note: Physical PS4/PS5, Xbox &amp; Switch consoles enforce hardware auth chips and block unauthenticated third-party Bluetooth controllers."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>

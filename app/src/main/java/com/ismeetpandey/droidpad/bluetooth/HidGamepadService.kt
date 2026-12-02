@@ -79,9 +79,6 @@ class HidGamepadService : Service() {
     private val lastReportBuffer = ByteArray(HidDescriptors.REPORT_BYTE_LENGTH).also {
         System.arraycopy(emptyReportBytes, 0, it, 0, HidDescriptors.REPORT_BYTE_LENGTH)
     }
-    private val getReportBuffer = ByteArray(HidDescriptors.REPORT_BYTE_LENGTH).also {
-        System.arraycopy(emptyReportBytes, 0, it, 0, HidDescriptors.REPORT_BYTE_LENGTH)
-    }
 
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var hidProxy: BluetoothHidDevice? = null
@@ -139,13 +136,20 @@ class HidGamepadService : Service() {
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-            if (profile == BluetoothProfile.HID_DEVICE && !isDestroyed) {
-                synchronized(stateLock) {
-                    isProxyRequestInFlight = false
-                    hidProxy = proxy as BluetoothHidDevice
+            if (profile != BluetoothProfile.HID_DEVICE) return
+            if (isDestroyed) {
+                try {
+                    bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, proxy)
+                } catch (_: SecurityException) {
+                    // Permission revoked before teardown; ignore safely.
                 }
-                runOnBtExecutor { registerHidProfileOnBtExecutor() }
+                return
             }
+            synchronized(stateLock) {
+                isProxyRequestInFlight = false
+                hidProxy = proxy as BluetoothHidDevice
+            }
+            runOnBtExecutor { registerHidProfileOnBtExecutor() }
         }
 
         override fun onServiceDisconnected(profile: Int) {
@@ -400,14 +404,13 @@ class HidGamepadService : Service() {
                 return
             }
 
-            val fullPayload = synchronized(lastReportLock) {
-                System.arraycopy(lastReportBuffer, 0, getReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
-                getReportBuffer
-            }
-            val payload = if (bufferSize in 1 until fullPayload.size) {
-                fullPayload.copyOf(bufferSize)
+            val copyLen = if (bufferSize in 1 until HidDescriptors.REPORT_BYTE_LENGTH) {
+                bufferSize
             } else {
-                fullPayload
+                HidDescriptors.REPORT_BYTE_LENGTH
+            }
+            val payload = synchronized(lastReportLock) {
+                lastReportBuffer.copyOf(copyLen)
             }
 
             try {
@@ -475,9 +478,7 @@ class HidGamepadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!hasBluetoothConnectPermission()) {
-            if (intent == null) {
-                stopSelf()
-            }
+            stopSelf()
             return START_NOT_STICKY
         }
         if (!isForegroundStarted) {
