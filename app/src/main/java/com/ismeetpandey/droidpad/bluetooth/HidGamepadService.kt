@@ -30,9 +30,18 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.ismeetpandey.droidpad.R
 import com.ismeetpandey.droidpad.hid.ControllerProfile
+import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.HidDescriptors
 import com.ismeetpandey.droidpad.hid.HidReportEncoder
+import com.ismeetpandey.droidpad.hid.RumbleFeedback
+import com.ismeetpandey.droidpad.hid.TransportMode
+import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
+import com.ismeetpandey.droidpad.wifi.RumbleController
+import com.ismeetpandey.droidpad.wifi.WifiConnectionState
+import com.ismeetpandey.droidpad.wifi.WifiDiscoveryManager
+import com.ismeetpandey.droidpad.wifi.WifiXInputStateMachine
+import com.ismeetpandey.droidpad.wifi.WifiXInputTransport
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -70,7 +79,20 @@ class HidGamepadService : Service() {
     private val lastReportLock = Any()
 
     private val stateMachine = HidStateMachine()
+    private val wifiStateMachine = WifiXInputStateMachine()
     private val reportCounter = AtomicInteger(0)
+
+    private lateinit var wifiDiscovery: WifiDiscoveryManager
+    private lateinit var wifiTransport: WifiXInputTransport
+    private lateinit var rumbleController: RumbleController
+
+    private var transportMode: TransportMode = TransportMode.BLUETOOTH_HID
+
+    @Volatile
+    private var rumbleEnabled: Boolean = true
+
+    @Volatile
+    private var lastRumble: RumbleFeedback = RumbleFeedback(0, 0, 0)
 
     private val emptyReportBytes: ByteArray = HidReportEncoder.emptyReport()
     private val txBuffer = ByteArray(HidDescriptors.REPORT_BYTE_LENGTH).also {
@@ -114,9 +136,27 @@ class HidGamepadService : Service() {
             } else {
                 count
             }
-            if (measuredHz != currentHz) {
+            val nowMs = System.currentTimeMillis()
+            var wifiChanged: Boolean
+            var wifiTimedOut: Boolean
+            synchronized(stateLock) {
+                val prevWifiState = wifiStateMachine.state
+                val nextWifiState = wifiStateMachine.onTimeoutCheck(nowMs, timeoutMs = 3500L)
+                val pruned = wifiStateMachine.pruneStaleHosts(nowMs, staleMs = 10_000L)
+                wifiTimedOut = nextWifiState == WifiConnectionState.ERROR &&
+                    prevWifiState != WifiConnectionState.ERROR
+                wifiChanged = nextWifiState != prevWifiState || pruned
+            }
+            if (wifiTimedOut) {
+                wifiTransport.disconnect(sendBye = false)
+                rumbleController.stop()
+            }
+            if (measuredHz != currentHz || wifiChanged) {
                 currentHz = measuredHz
                 notifyListeners()
+                if (wifiChanged) {
+                    updateNotification()
+                }
             }
             if (!isDestroyed) {
                 mainHandler.postDelayed(this, HZ_SAMPLE_INTERVAL_MS)
@@ -448,8 +488,76 @@ class HidGamepadService : Service() {
     override fun onCreate() {
         super.onCreate()
         isDestroyed = false
+        rumbleController = RumbleController(this)
+        wifiDiscovery = WifiDiscoveryManager(
+            context = this,
+            onHostDiscovered = { host ->
+                if (!isDestroyed) {
+                    synchronized(stateLock) {
+                        wifiStateMachine.onHostDiscovered(host, System.currentTimeMillis())
+                    }
+                    notifyListeners()
+                }
+            },
+            onError = { msg ->
+                if (!isDestroyed) {
+                    val changed = synchronized(stateLock) {
+                        if (wifiStateMachine.connectedHost == null) {
+                            wifiStateMachine.onError(msg)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (changed) {
+                        notifyListeners()
+                        updateNotification()
+                    }
+                }
+            }
+        )
+        wifiTransport = WifiXInputTransport(
+            onRumbleReceived = { rumble ->
+                if (!isDestroyed) {
+                    var transitioned: Boolean
+                    var rumbleChanged = false
+                    synchronized(stateLock) {
+                        val prev = wifiStateMachine.state
+                        val next = wifiStateMachine.onAckReceived(System.currentTimeMillis())
+                        transitioned = next != prev
+                        if (lastRumble != rumble) {
+                            lastRumble = rumble
+                            rumbleChanged = true
+                        }
+                    }
+                    rumbleController.applyRumble(rumble, rumbleEnabled)
+                    if (transitioned) {
+                        notifyListeners()
+                        updateNotification()
+                    } else if (rumbleChanged) {
+                        notifyListeners()
+                    }
+                }
+            },
+            onPacketSent = {
+                reportCounter.incrementAndGet()
+            },
+            onError = { msg ->
+                if (!isDestroyed) {
+                    synchronized(stateLock) {
+                        lastRumble = RumbleFeedback(0, 0, 0)
+                        wifiStateMachine.onError(msg)
+                    }
+                    wifiTransport.disconnect(sendBye = false)
+                    rumbleController.stop()
+                    notifyListeners()
+                    updateNotification()
+                }
+            }
+        )
+
         createNotificationChannel()
-        if (hasBluetoothConnectPermission()) {
+        if (hasServiceForegroundPermission()) {
             startForegroundSafely(buildNotification())
         }
 
@@ -477,7 +585,7 @@ class HidGamepadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!hasBluetoothConnectPermission()) {
+        if (!hasServiceForegroundPermission()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -486,6 +594,7 @@ class HidGamepadService : Service() {
         }
         if (intent?.action == ACTION_DISCONNECT) {
             disconnectCurrentDevice()
+            disconnectWifiHost()
         }
         return START_STICKY
     }
@@ -495,6 +604,15 @@ class HidGamepadService : Service() {
     override fun onDestroy() {
         isDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        if (::wifiDiscovery.isInitialized) {
+            wifiDiscovery.stop()
+        }
+        if (::wifiTransport.isInitialized) {
+            wifiTransport.disconnect(sendBye = true)
+        }
+        if (::rumbleController.isInitialized) {
+            rumbleController.stop()
+        }
         if (isReceiverRegistered) {
             runCatching { unregisterReceiver(btReceiver) }
             isReceiverRegistered = false
@@ -541,6 +659,11 @@ class HidGamepadService : Service() {
     }
 
     fun getSnapshot(): HidServiceSnapshot = synchronized(stateLock) {
+        val activeError = if (transportMode == TransportMode.WIFI_XINPUT) {
+            wifiStateMachine.errorMessage
+        } else {
+            stateMachine.errorMessage
+        }
         HidServiceSnapshot(
             state = stateMachine.state,
             activeProfile = stateMachine.activeProfile,
@@ -548,8 +671,194 @@ class HidGamepadService : Service() {
             connectedDeviceAddress = stateMachine.connectedDeviceAddress,
             pairedDevices = loadPairedDevicesLocked(),
             reportHz = currentHz,
-            errorMessage = stateMachine.errorMessage
+            errorMessage = activeError,
+            transportMode = transportMode,
+            wifiState = wifiStateMachine.state,
+            discoveredWifiHosts = wifiStateMachine.discoveredHosts,
+            connectedWifiHost = wifiStateMachine.connectedHost,
+            lastRumble = lastRumble
         )
+    }
+
+    fun setTransportMode(mode: TransportMode) {
+        if (isDestroyed) return
+        val previousMode = synchronized(stateLock) {
+            val prev = transportMode
+            if (prev == mode) return
+            prev
+        }
+        // Send neutral on the outgoing transport before switching.
+        if (previousMode == TransportMode.WIFI_XINPUT) {
+            val canSendWifi = synchronized(stateLock) { wifiStateMachine.canSendReports() }
+            if (canSendWifi && ::wifiTransport.isInitialized) {
+                wifiTransport.sendNeutral()
+            }
+            if (::rumbleController.isInitialized) {
+                rumbleController.stop()
+            }
+            if (::wifiDiscovery.isInitialized) {
+                wifiDiscovery.stop()
+                synchronized(stateLock) {
+                    wifiStateMachine.onDiscoveryStopped()
+                }
+            }
+        } else {
+            synchronized(reportLock) {
+                System.arraycopy(emptyReportBytes, 0, txBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
+                dispatchTxBufferLocked()
+            }
+        }
+        synchronized(stateLock) {
+            transportMode = mode
+        }
+        reportCounter.set(0)
+        currentHz = 0
+        notifyListeners()
+        updateNotification()
+    }
+
+    fun startWifiDiscovery() {
+        if (isDestroyed) return
+        if (!hasWifiPermission()) {
+            synchronized(stateLock) {
+                wifiStateMachine.onError("Wi-Fi network permission unavailable")
+            }
+            notifyListeners()
+            updateNotification()
+            return
+        }
+        synchronized(stateLock) {
+            wifiStateMachine.onDiscoveryStarted()
+        }
+        wifiDiscovery.start()
+        wifiDiscovery.probeNow()
+        notifyListeners()
+        updateNotification()
+    }
+
+    fun stopWifiDiscovery() {
+        if (isDestroyed) return
+        if (::wifiDiscovery.isInitialized) {
+            wifiDiscovery.stop()
+        }
+        synchronized(stateLock) {
+            wifiStateMachine.onDiscoveryStopped()
+        }
+        notifyListeners()
+        updateNotification()
+    }
+
+    fun probeWifiHosts() {
+        if (isDestroyed) return
+        if (!hasWifiPermission()) return
+        synchronized(stateLock) {
+            wifiStateMachine.onDiscoveryStarted()
+        }
+        wifiDiscovery.start()
+        wifiDiscovery.probeNow()
+        notifyListeners()
+    }
+
+    fun scanWifiReceivers() {
+        probeWifiHosts()
+    }
+
+    fun connectWifiHost(host: DiscoveredHost) {
+        if (isDestroyed) return
+        if (!hasWifiPermission()) {
+            synchronized(stateLock) {
+                wifiStateMachine.onError("Wi-Fi network permission unavailable")
+            }
+            notifyListeners()
+            updateNotification()
+            return
+        }
+        synchronized(stateLock) {
+            lastRumble = RumbleFeedback(0, 0, 0)
+            wifiStateMachine.onConnectRequested(host, System.currentTimeMillis())
+        }
+        rumbleController.stop()
+        wifiTransport.connect(host)
+        notifyListeners()
+        updateNotification()
+    }
+
+    @JvmOverloads
+    fun connectWifiManual(ip: String, port: Int = WifiXInputProtocol.DEFAULT_DATA_PORT) {
+        if (isDestroyed) return
+        val cleanIp = ip.trim()
+        if (cleanIp.isEmpty() || port !in 1..65535) {
+            synchronized(stateLock) {
+                wifiStateMachine.onError("Enter a valid PC IP address and port (1–65535)")
+            }
+            notifyListeners()
+            updateNotification()
+            return
+        }
+        connectWifiHost(DiscoveredHost(pcName = cleanIp, hostIp = cleanIp, udpPort = port))
+    }
+
+    @JvmOverloads
+    fun connectWifi(ip: String, port: Int = WifiXInputProtocol.DEFAULT_DATA_PORT) {
+        connectWifiManual(ip, port)
+    }
+
+    fun disconnectWifiHost() {
+        if (isDestroyed) return
+        if (::wifiTransport.isInitialized) {
+            wifiTransport.disconnect(sendBye = true)
+        }
+        if (::rumbleController.isInitialized) {
+            rumbleController.stop()
+        }
+        synchronized(stateLock) {
+            lastRumble = RumbleFeedback(0, 0, 0)
+            wifiStateMachine.onDisconnectRequested()
+        }
+        notifyListeners()
+        updateNotification()
+    }
+
+    fun setRumbleEnabled(enabled: Boolean) {
+        rumbleEnabled = enabled
+        if (!enabled && ::rumbleController.isInitialized) {
+            rumbleController.stop()
+        }
+    }
+
+    fun autoConnectIfNeeded(
+        lastBtAddress: String?,
+        lastWifiIp: String?,
+        lastWifiPort: Int,
+        lastWifiName: String?
+    ) {
+        if (isDestroyed) return
+        val mode: TransportMode
+        val btReady: Boolean
+        val wifiCanSend: Boolean
+        synchronized(stateLock) {
+            mode = transportMode
+            btReady = stateMachine.state == HidConnectionState.READY
+            wifiCanSend = wifiStateMachine.canSendReports()
+        }
+        if (mode == TransportMode.WIFI_XINPUT) {
+            if (!wifiCanSend) {
+                if (!lastWifiIp.isNullOrBlank()) {
+                    val host = DiscoveredHost(
+                        pcName = lastWifiName?.takeIf { it.isNotBlank() } ?: lastWifiIp,
+                        hostIp = lastWifiIp.trim(),
+                        udpPort = lastWifiPort.coerceIn(1, 65535)
+                    )
+                    connectWifiHost(host)
+                } else {
+                    startWifiDiscovery()
+                }
+            }
+        } else {
+            if (btReady && !lastBtAddress.isNullOrBlank() && findBondedDevice(lastBtAddress) != null) {
+                connectDevice(lastBtAddress)
+            }
+        }
     }
 
     fun refreshEnvironmentAndRegister() {
@@ -559,7 +868,7 @@ class HidGamepadService : Service() {
         val hasPerm = hasRequiredBluetoothPermissions()
         val enabled = if (adapter != null) isAdapterEnabledSafely(adapter) else false
 
-        if (!isForegroundStarted && hasBluetoothConnectPermission()) {
+        if (!isForegroundStarted && hasServiceForegroundPermission()) {
             startForegroundSafely(buildNotification())
         }
 
@@ -888,6 +1197,14 @@ class HidGamepadService : Service() {
     }
 
     fun sendGamepadState(state: GamepadState, deadzone: Float) {
+        val mode = synchronized(stateLock) { transportMode }
+        if (mode == TransportMode.WIFI_XINPUT) {
+            val canSend = synchronized(stateLock) { wifiStateMachine.canSendReports() }
+            if (canSend && ::wifiTransport.isInitialized) {
+                wifiTransport.sendState(state, deadzone)
+            }
+            return
+        }
         synchronized(reportLock) {
             HidReportEncoder.encodeInto(state, deadzone, txBuffer)
             dispatchTxBufferLocked()
@@ -895,6 +1212,14 @@ class HidGamepadService : Service() {
     }
 
     fun sendEmptyReport() {
+        val mode = synchronized(stateLock) { transportMode }
+        if (mode == TransportMode.WIFI_XINPUT) {
+            val canSend = synchronized(stateLock) { wifiStateMachine.canSendReports() }
+            if (canSend && ::wifiTransport.isInitialized) {
+                wifiTransport.sendNeutral()
+            }
+            return
+        }
         synchronized(reportLock) {
             System.arraycopy(emptyReportBytes, 0, txBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
             dispatchTxBufferLocked()
@@ -905,12 +1230,14 @@ class HidGamepadService : Service() {
         val proxy: BluetoothHidDevice?
         val target: BluetoothDevice?
         val canSend: Boolean
+        val isBtMode: Boolean
         synchronized(stateLock) {
+            isBtMode = transportMode == TransportMode.BLUETOOTH_HID
             proxy = hidProxy
             target = activeDevice
             canSend = stateMachine.canSendReports()
         }
-        if (proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) return
+        if (!isBtMode || proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) return
         synchronized(lastReportLock) {
             System.arraycopy(txBuffer, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
         }
@@ -1077,6 +1404,17 @@ class HidGamepadService : Service() {
         return true
     }
 
+    private fun hasWifiPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            this, Manifest.permission.INTERNET
+        ) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.CHANGE_WIFI_MULTICAST_STATE
+            ) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasServiceForegroundPermission(): Boolean =
+        hasBluetoothConnectPermission() || hasWifiPermission()
+
     private fun BluetoothDevice.safeName(): String =
         try {
             name?.takeIf { it.isNotBlank() } ?: address
@@ -1135,10 +1473,18 @@ class HidGamepadService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val subtitle = synchronized(stateLock) {
-            when (stateMachine.state) {
-                HidConnectionState.CONNECTED ->
-                    "Connected to ${stateMachine.connectedDeviceName} (${stateMachine.activeProfile.displayName})"
-                else -> "${stateMachine.state.label} • ${stateMachine.activeProfile.displayName}"
+            if (transportMode == TransportMode.WIFI_XINPUT) {
+                when (wifiStateMachine.state) {
+                    WifiConnectionState.CONNECTED ->
+                        "Wi-Fi XInput: ${wifiStateMachine.connectedHost?.pcName ?: "PC"}"
+                    else -> "${wifiStateMachine.state.label} • Wi-Fi XInput"
+                }
+            } else {
+                when (stateMachine.state) {
+                    HidConnectionState.CONNECTED ->
+                        "Connected to ${stateMachine.connectedDeviceName} (${stateMachine.activeProfile.displayName})"
+                    else -> "${stateMachine.state.label} • ${stateMachine.activeProfile.displayName}"
+                }
             }
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)

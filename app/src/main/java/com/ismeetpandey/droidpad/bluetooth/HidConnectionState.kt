@@ -1,6 +1,10 @@
 package com.ismeetpandey.droidpad.bluetooth
 
 import com.ismeetpandey.droidpad.hid.ControllerProfile
+import com.ismeetpandey.droidpad.hid.DiscoveredHost
+import com.ismeetpandey.droidpad.hid.RumbleFeedback
+import com.ismeetpandey.droidpad.hid.TransportMode
+import com.ismeetpandey.droidpad.wifi.WifiConnectionState
 
 /**
  * Lifecycle states for the Bluetooth Classic HID virtual gamepad service.
@@ -26,7 +30,7 @@ data class PairedDeviceUi(
 )
 
 /**
- * Immutable snapshot of Bluetooth HID service state published to bound UI listeners.
+ * Immutable snapshot of wireless gamepad service state published to bound UI listeners.
  */
 data class HidServiceSnapshot(
     val state: HidConnectionState = HidConnectionState.REGISTERING,
@@ -35,5 +39,13 @@ data class HidServiceSnapshot(
     val connectedDeviceAddress: String? = null,
     val pairedDevices: List<PairedDeviceUi> = emptyList(),
     val reportHz: Int = 0,
-    val errorMessage: String? = null
-)
+    val errorMessage: String? = null,
+    val transportMode: TransportMode = TransportMode.BLUETOOTH_HID,
+    val wifiState: WifiConnectionState = WifiConnectionState.IDLE,
+    val discoveredWifiHosts: List<DiscoveredHost> = emptyList(),
+    val connectedWifiHost: DiscoveredHost? = null,
+    val lastRumble: RumbleFeedback = RumbleFeedback(0, 0, 0)
+) {
+    val activeWifiHost: DiscoveredHost?
+        get() = connectedWifiHost
+}

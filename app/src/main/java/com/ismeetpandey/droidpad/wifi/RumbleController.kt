@@ -1,0 +1,61 @@
+package com.ismeetpandey.droidpad.wifi
+
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import com.ismeetpandey.droidpad.hid.RumbleFeedback
+import kotlin.math.max
+
+/**
+ * Translates Xbox 360 large/small rumble motor intensities (`0..255`) into Android `Vibrator`
+ * 120 ms amplitude pulses, cancelling immediately on `(0, 0)`.
+ */
+class RumbleController(context: Context) {
+
+    companion object {
+        private const val RUMBLE_DURATION_MS = 120L
+        private const val MIN_RETRIGGER_INTERVAL_MS = 55L
+    }
+
+    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Vibrator::class.java)
+    }
+
+    @Volatile
+    private var lastVibrateMs = 0L
+
+    fun applyRumble(feedback: RumbleFeedback, enabled: Boolean) {
+        val vib = vibrator ?: return
+        if (!vib.hasVibrator()) return
+        if (!enabled) {
+            stop()
+            return
+        }
+        if (feedback.largeMotor <= 0 && feedback.smallMotor <= 0) {
+            stop()
+            return
+        }
+        val combined = max(feedback.largeMotor, (feedback.smallMotor * 0.75f).toInt()).coerceIn(0, 255)
+        if (combined <= 4) {
+            stop()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastVibrateMs < MIN_RETRIGGER_INTERVAL_MS) return
+        lastVibrateMs = now
+        val amplitude = combined.coerceIn(1, 255)
+        runCatching {
+            vib.vibrate(VibrationEffect.createOneShot(RUMBLE_DURATION_MS, amplitude))
+        }
+    }
+
+    fun stop() {
+        lastVibrateMs = 0L
+        runCatching { vibrator?.cancel() }
+    }
+}
