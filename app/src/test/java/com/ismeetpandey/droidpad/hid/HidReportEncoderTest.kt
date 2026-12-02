@@ -65,4 +65,32 @@ class HidReportEncoderTest {
         assertEquals(0.toByte(), report[5])
         assertEquals(0.toByte(), report[6])
     }
+
+    @Test
+    fun encodeInto_matchesEncodeAndSanitizesNanAndInfiniteInputs() {
+        val buffer = ByteArray(HidDescriptors.REPORT_BYTE_LENGTH)
+        val normalState = GamepadState(
+            buttonsMask = 0x105,
+            hatSwitch = 3,
+            leftX = 0.6f,
+            leftY = -0.4f,
+            rightX = -0.8f,
+            rightY = 0.2f,
+            leftTrigger = 0.75f,
+            rightTrigger = 0.25f
+        )
+        HidReportEncoder.encodeInto(normalState, deadzone = 0.15f, dest = buffer)
+        assertArrayEquals(HidReportEncoder.encode(normalState, deadzone = 0.15f), buffer)
+
+        val nanState = GamepadState(
+            leftX = Float.NaN,
+            leftY = 0.5f,
+            rightX = Float.POSITIVE_INFINITY,
+            rightY = Float.NEGATIVE_INFINITY,
+            leftTrigger = Float.NaN,
+            rightTrigger = Float.POSITIVE_INFINITY
+        )
+        HidReportEncoder.encodeInto(nanState, deadzone = Float.NaN, dest = buffer)
+        assertArrayEquals(HidReportEncoder.emptyReport(), buffer)
+    }
 }

@@ -92,6 +92,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         updatePermissionCardVisibility()
+        startHidForegroundServiceIfPermitted()
         hidService?.refreshEnvironmentAndRegister()
     }
 
@@ -112,15 +113,30 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_PERMISSIONS) {
             updatePermissionCardVisibility()
+            startHidForegroundServiceIfPermitted()
             hidService?.refreshEnvironmentAndRegister()
         }
     }
 
     private fun startAndBindHidService() {
         val intent = Intent(this, HidGamepadService::class.java)
-        ContextCompat.startForegroundService(this, intent)
         bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        startHidForegroundServiceIfPermitted()
     }
+
+    private fun startHidForegroundServiceIfPermitted() {
+        if (!hasBluetoothConnectPermission()) return
+        runCatching {
+            ContextCompat.startForegroundService(this, Intent(this, HidGamepadService::class.java))
+        }
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
 
     private fun setupControls() {
         findViewById<Button>(R.id.btnGrantPermissions).setOnClickListener {

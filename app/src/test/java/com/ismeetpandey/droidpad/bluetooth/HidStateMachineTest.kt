@@ -104,4 +104,131 @@ class HidStateMachineTest {
         sm.onDeviceConnectionChanged("Host", "AA:BB:CC:DD:EE:01", connected = true)
         assertEquals(HidConnectionState.CONNECTED, sm.evaluateEnvironment(true, true, true))
     }
+
+    @Test
+    fun onDeviceConnectionChanged_connectingTrue_entersConnectingWithFallbackName() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+
+        assertEquals(
+            HidConnectionState.CONNECTING,
+            sm.onDeviceConnectionChanged(null, "11:22:33:44:55:66", connected = false, connecting = true)
+        )
+        assertEquals("11:22:33:44:55:66", sm.connectedDeviceName)
+        assertEquals("11:22:33:44:55:66", sm.connectedDeviceAddress)
+        assertFalse(sm.canSendReports())
+    }
+
+    @Test
+    fun onDeviceConnectionChanged_connectedWithNullNameAndAddress_usesFallbackHostLabel() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+
+        assertEquals(
+            HidConnectionState.CONNECTED,
+            sm.onDeviceConnectionChanged(null, null, connected = true)
+        )
+        assertEquals("Bluetooth Host", sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+        assertTrue(sm.canSendReports())
+    }
+
+    @Test
+    fun onAppRegisteredTrue_preservesGatedStatesAndClearsStaleConnectingDevice() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, false, true)
+        assertEquals(HidConnectionState.BT_DISABLED, sm.onAppRegistered(true))
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+
+        sm.evaluateEnvironment(true, true, false)
+        assertEquals(HidConnectionState.PERMISSION_REQUIRED, sm.onAppRegistered(true))
+
+        sm.evaluateEnvironment(false, true, true)
+        assertEquals(HidConnectionState.UNSUPPORTED, sm.onAppRegistered(true))
+
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+        sm.onConnectRequested("Stale-Host", "AA:BB:CC:DD:EE:11")
+        assertEquals(HidConnectionState.CONNECTING, sm.state)
+
+        assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+    }
+
+    @Test
+    fun onAppRegisteredFalse_preservesBtDisabledAndTransitionsReadyToError() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, false, true)
+        assertEquals(HidConnectionState.BT_DISABLED, sm.onAppRegistered(false))
+        assertNull(sm.errorMessage)
+
+        sm.evaluateEnvironment(true, true, true)
+        assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
+        assertEquals(HidConnectionState.ERROR, sm.onAppRegistered(false))
+        assertEquals("Failed to register Bluetooth HID SDP record", sm.errorMessage)
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+    }
+
+    @Test
+    fun onError_clearsConnectedDeviceInfo() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+        sm.onDeviceConnectionChanged("Gaming-PC", "AA:BB:CC:DD:EE:22", connected = true)
+        assertTrue(sm.canSendReports())
+
+        assertEquals(HidConnectionState.ERROR, sm.onError("Link lost"))
+        assertEquals("Link lost", sm.errorMessage)
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+        assertFalse(sm.canSendReports())
+    }
+
+    @Test
+    fun onProfileSwapRequested_resetsConnectedToRegisteringAndPreservesBtDisabled() {
+        val sm = HidStateMachine(ControllerProfile.UNIVERSAL_XBOX)
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+        sm.onDeviceConnectionChanged("Gaming-PC", "AA:BB:CC:DD:EE:33", connected = true)
+
+        assertEquals(
+            HidConnectionState.REGISTERING,
+            sm.onProfileSwapRequested(ControllerProfile.PLAYSTATION_STYLE)
+        )
+        assertEquals(ControllerProfile.PLAYSTATION_STYLE, sm.activeProfile)
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+        assertFalse(sm.canSendReports())
+
+        sm.evaluateEnvironment(true, false, true)
+        assertEquals(
+            HidConnectionState.BT_DISABLED,
+            sm.onProfileSwapRequested(ControllerProfile.MOBILE_ARCADE)
+        )
+        assertEquals(ControllerProfile.MOBILE_ARCADE, sm.activeProfile)
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+    }
+
+    @Test
+    fun onErrorPreservingActiveConnection_keepsConnectedDeviceIntact() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(true, true, true)
+        sm.onAppRegistered(true)
+        sm.onDeviceConnectionChanged("Host-A", "AA:BB:CC:DD:EE:44", connected = true)
+
+        assertEquals(
+            HidConnectionState.CONNECTED,
+            sm.onErrorPreservingActiveConnection("Device not paired — pair in Android Bluetooth settings")
+        )
+        assertEquals("Host-A", sm.connectedDeviceName)
+        assertEquals("AA:BB:CC:DD:EE:44", sm.connectedDeviceAddress)
+        assertEquals("Device not paired — pair in Android Bluetooth settings", sm.errorMessage)
+        assertTrue(sm.canSendReports())
+    }
 }

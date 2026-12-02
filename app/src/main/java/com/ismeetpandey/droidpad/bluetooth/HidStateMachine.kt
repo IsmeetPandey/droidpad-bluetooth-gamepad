@@ -54,13 +54,22 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
         activeProfile = profile
         errorMessage = null
         clearConnectedDevice()
-        state = HidConnectionState.REGISTERING
+        if (!isGatedState()) {
+            state = HidConnectionState.REGISTERING
+        }
         return state
     }
 
     fun onAppRegistered(success: Boolean): HidConnectionState {
+        if (isGatedState()) {
+            clearConnectedDevice()
+            return state
+        }
         if (success) {
             errorMessage = null
+            if (state == HidConnectionState.CONNECTING) {
+                clearConnectedDevice()
+            }
             if (state != HidConnectionState.CONNECTED) {
                 state = HidConnectionState.READY
             }
@@ -74,18 +83,19 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
 
     fun onAppUnregistered(): HidConnectionState {
         clearConnectedDevice()
-        if (state != HidConnectionState.BT_DISABLED &&
-            state != HidConnectionState.PERMISSION_REQUIRED &&
-            state != HidConnectionState.UNSUPPORTED
-        ) {
+        if (!isGatedState()) {
             state = HidConnectionState.REGISTERING
         }
         return state
     }
 
     fun onConnectRequested(deviceName: String?, deviceAddress: String): HidConnectionState {
+        if (isGatedState()) {
+            clearConnectedDevice()
+            return state
+        }
         errorMessage = null
-        connectedDeviceName = deviceName ?: deviceAddress
+        connectedDeviceName = deviceName?.takeIf { it.isNotBlank() } ?: deviceAddress
         connectedDeviceAddress = deviceAddress
         state = HidConnectionState.CONNECTING
         return state
@@ -97,15 +107,20 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
         connected: Boolean,
         connecting: Boolean = false
     ): HidConnectionState {
+        if (isGatedState()) {
+            clearConnectedDevice()
+            return state
+        }
         errorMessage = null
         when {
             connected -> {
-                connectedDeviceName = deviceName ?: deviceAddress ?: "Bluetooth Host"
+                connectedDeviceName =
+                    deviceName?.takeIf { it.isNotBlank() } ?: deviceAddress ?: "Bluetooth Host"
                 connectedDeviceAddress = deviceAddress
                 state = HidConnectionState.CONNECTED
             }
             connecting -> {
-                connectedDeviceName = deviceName ?: deviceAddress
+                connectedDeviceName = deviceName?.takeIf { it.isNotBlank() } ?: deviceAddress
                 connectedDeviceAddress = deviceAddress
                 state = HidConnectionState.CONNECTING
             }
@@ -120,12 +135,30 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
     }
 
     fun onError(message: String): HidConnectionState {
+        clearConnectedDevice()
         errorMessage = message
         state = HidConnectionState.ERROR
         return state
     }
 
+    fun onErrorPreservingActiveConnection(message: String): HidConnectionState {
+        errorMessage = message
+        if (state != HidConnectionState.CONNECTED &&
+            state != HidConnectionState.CONNECTING &&
+            !isGatedState()
+        ) {
+            clearConnectedDevice()
+            state = HidConnectionState.ERROR
+        }
+        return state
+    }
+
     fun canSendReports(): Boolean = state == HidConnectionState.CONNECTED
+
+    private fun isGatedState(): Boolean =
+        state == HidConnectionState.UNSUPPORTED ||
+            state == HidConnectionState.PERMISSION_REQUIRED ||
+            state == HidConnectionState.BT_DISABLED
 
     private fun clearConnectedDevice() {
         connectedDeviceName = null

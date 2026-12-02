@@ -1,10 +1,12 @@
 package com.ismeetpandey.droidpad
 
+import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -15,6 +17,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
 import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
 import com.ismeetpandey.droidpad.ui.GamepadCanvasView
@@ -68,7 +71,15 @@ class GamepadActivity : Activity() {
         setContentView(canvasView)
         enableImmersiveMode()
 
-        bindService(Intent(this, HidGamepadService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+        val serviceIntent = Intent(this, HidGamepadService::class.java)
+        bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+        startHidForegroundServiceIfPermitted()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startHidForegroundServiceIfPermitted()
+        hidService?.refreshEnvironmentAndRegister()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -90,6 +101,20 @@ class GamepadActivity : Activity() {
         }
         super.onDestroy()
     }
+
+    private fun startHidForegroundServiceIfPermitted() {
+        if (!hasBluetoothConnectPermission()) return
+        runCatching {
+            ContextCompat.startForegroundService(this, Intent(this, HidGamepadService::class.java))
+        }
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
 
     private fun triggerHapticTick() {
         val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
