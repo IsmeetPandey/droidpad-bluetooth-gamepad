@@ -1,12 +1,27 @@
 package com.ismeetpandey.droidpad.bluetooth
 
 import com.ismeetpandey.droidpad.hid.ControllerProfile
+import com.ismeetpandey.droidpad.hid.HidDescriptors
 
 /**
  * Pure Kotlin state machine governing Bluetooth HID readiness, SDP registration,
  * profile switching, and host connection transitions.
  */
 class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIVERSAL_XBOX) {
+
+    companion object {
+        const val STALE_SEND_FAILURE_THRESHOLD = 8
+
+        fun resolveGetReportReplyId(requestedId: Byte): Byte =
+            if ((requestedId.toInt() and 0xFF) == 0) {
+                HidDescriptors.REPORT_ID.toByte()
+            } else {
+                requestedId
+            }
+
+        fun shouldReconcileStaleBtLink(consecutiveFailures: Int, isProfileConnected: Boolean): Boolean =
+            consecutiveFailures >= STALE_SEND_FAILURE_THRESHOLD && !isProfileConnected
+    }
 
     var state: HidConnectionState = HidConnectionState.REGISTERING
         private set

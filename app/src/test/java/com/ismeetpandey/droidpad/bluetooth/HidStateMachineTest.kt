@@ -1,6 +1,7 @@
 package com.ismeetpandey.droidpad.bluetooth
 
 import com.ismeetpandey.droidpad.hid.ControllerProfile
+import com.ismeetpandey.droidpad.hid.HidDescriptors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -278,5 +279,20 @@ class HidStateMachineTest {
         )
         assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
         assertEquals(ControllerProfile.PLAYSTATION_STYLE, sm.activeProfile)
+    }
+
+    @Test
+    fun getReportReplyIdAndStaleBtLinkDetectionWorkDeterministically() {
+        assertEquals(
+            HidDescriptors.REPORT_ID.toByte(),
+            HidStateMachine.resolveGetReportReplyId(0)
+        )
+        assertEquals(
+            HidDescriptors.REPORT_ID.toByte(),
+            HidStateMachine.resolveGetReportReplyId(HidDescriptors.REPORT_ID.toByte())
+        )
+        assertFalse(HidStateMachine.shouldReconcileStaleBtLink(consecutiveFailures = 4, isProfileConnected = false))
+        assertFalse(HidStateMachine.shouldReconcileStaleBtLink(consecutiveFailures = 10, isProfileConnected = true))
+        assertTrue(HidStateMachine.shouldReconcileStaleBtLink(consecutiveFailures = 8, isProfileConnected = false))
     }
 }

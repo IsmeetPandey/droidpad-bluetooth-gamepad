@@ -52,7 +52,7 @@
     <string name="bt_guide_desc_oem_blocked">This ROM blocked automatic Bluetooth renaming. Use Same-Wi-Fi Xbox for native Microsoft VID_045E, or rename your phone manually in Bluetooth settings.</string>
     <string name="bt_guide_btn_use_wifi">Use Same-Wi-Fi Xbox (Native VID_045E)</string>
     <string name="bt_guide_btn_bt_settings">Bluetooth Settings</string>
-    <string name="bt_spoof_tip">Tip: If Windows still shows your old phone name, remove &amp; re-pair it. For native Microsoft Xbox 360 (VID_045E), use Same-Wi-Fi Xbox.</string>
+    <string name="bt_spoof_tip">Tip: BT HID works in Steam Input, emulators &amp; joy.cpl. For FIFA, Game Pass &amp; all XInput PC games, use Same-Wi-Fi Xbox above. If Windows cached your old phone name, remove &amp; re-pair it.</string>
     <string name="label_quick_ergonomics">Layout &amp; Motion</string>
     <string name="layout_pro">Pro Standard</string>
     <string name="layout_racing">Racing Wheel</string>

@@ -1,4 +1,4 @@
-# DroidPad v2.5 — Dual Wireless Android Gamepad & XInput Bridge
+# DroidPad v2.5.1 — Dual Wireless Android Gamepad & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,20 +14,26 @@
 
 ---
 
-## Downloads (v2.5.0)
+## Downloads (v2.5.1)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.5.0-release.apk`](release/DroidPad-HID-v2.5.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.5.1-release.apk`](release/DroidPad-HID-v2.5.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
 | **Windows XInput Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Optional for Bluetooth HID; required only for **Same-Wi-Fi Xbox 360 XInput + Rumble**. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.5.0 (Stability Overhaul, Identity Lock, Screen-Scaled Controls & Smart Flow)
+## What's New in v2.5.1 (Windows HID Driver Handshake, L2CAP Keepalive & v2.5.0 Stability)
+
+- **Windows BT HID Gamepad Handshake & L2CAP Driver Fixes (`HidGamepadService` + `HidStateMachine`):**
+  - Removed restrictive `tokenBucketSize=9` `outQos` parameter during `BluetoothHidDevice.registerApp(...)` (passing default `null` L2CAP negotiation) so Windows Intel/Realtek/MediaTek Bluetooth adapters never drop/stall 10–11 byte HID reports.
+  - Sends an immediate neutral HID report right upon `STATE_CONNECTED` + runs a 250 ms Bluetooth HID idle heartbeat (`btKeepaliveRunnable`) to keep Windows `hidbth.sys` and PC game polling active without Selective Suspend drops.
+  - Fixed `onGetReport` (`resolveGetReportReplyId`) to reply with `Report ID 1` cleanly when a host requests ID `0`, and added `btConsecutiveSendFailures` (`shouldReconcileStaleBtLink`) so dead L2CAP channels never display a stale `"Connected"` badge.
+  - Clarified BT DirectInput vs. Same-Wi-Fi XInput compatibility in the Bluetooth host panel (`bt_spoof_tip`).
 
 - **Fixed Intermittent Minimize / Lock / Stop-Working Drops (`HidGamepadService` + `LaunchFlowDecider`):** Minimizing or temporarily backgrounding DroidPad while idle no longer calls `stopSelf()` on a bound service (`DEMOTE_NOTIFICATION_ONLY` removes only the notification while preserving `btExecutor` and proxies). Re-entering `GamepadActivity` now clears prior exit/disconnect auto-reconnect latches cleanly via `resumeSessionForGameplay()`, validates live service binders (`isAlive()`), and consolidates 5 separate `onResume` calls into one idempotent sync.
 - **Smart Setup-First Launch Routing (`LaunchFlowDecider`):** Instant-launch now skips straight into the controller canvas only when permissions AND a ready host target exist (Bluetooth ON + bonded paired host + healthy identity, or saved Wi-Fi host IP); otherwise DroidPad opens the Console Setup Hub so users never land on an unpaired empty controller. Disconnected HUD pills clearly display `"Tap to Connect"`.
