@@ -58,6 +58,14 @@ class MainActivity : Activity() {
     private lateinit var tvStatusDetail: TextView
     private lateinit var btnHeroAction: Button
 
+    // Setup Checklist Card & Launch Gate
+    private lateinit var tvSetupStep1: TextView
+    private lateinit var tvSetupStep2: TextView
+    private lateinit var btnRetryHidSetup: Button
+    private lateinit var tvSetupStep3: TextView
+    private lateinit var tvSetupHint: TextView
+    private lateinit var btnLaunchGamepad: Button
+
     // Permissions Card
     private lateinit var cardPermissions: LinearLayout
     private lateinit var tvPermissionTitle: TextView
@@ -196,34 +204,12 @@ class MainActivity : Activity() {
     }
 
     private fun shouldAutoLaunchToController(openSettings: Boolean): Boolean {
-        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-        val btEnabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
-        val lastBtAddr = prefs.lastBtAddress
-        val lastBtBonded = if (!lastBtAddr.isNullOrBlank() && hasBluetoothConnectPermission()) {
-            try {
-                adapter?.bondedDevices?.any { it.address == lastBtAddr } == true
-            } catch (_: SecurityException) {
-                false
-            }
-        } else {
-            false
-        }
-        val effectiveName = prefs.effectiveProfile().btDeviceName
-        val needsCycle = prefs.spoofControllerNameEnabled &&
-            btEnabled &&
-            prefs.lastVerifiedBtSpoofName != effectiveName
-
-        return LaunchFlowDecider.shouldInstantLaunch(
-            openSettingsExtra = openSettings,
-            instantLaunchEnabled = prefs.instantLaunchEnabled,
-            hasPermissions = canStartActiveTransport(),
-            transportMode = prefs.transportMode,
-            btEnabled = btEnabled,
-            lastBtAddress = lastBtAddr,
-            lastBtBonded = lastBtBonded,
-            spoofEnabled = prefs.spoofControllerNameEnabled,
-            needsBtCycle = needsCycle,
-            lastWifiIp = prefs.lastWifiIp
+        val snap = hidService?.getSnapshot() ?: return false
+        if (!prefs.instantLaunchEnabled || openSettings || !canStartActiveTransport()) return false
+        return LaunchFlowDecider.canOpenController(
+            transportMode = snap.transportMode,
+            hidState = snap.state,
+            wifiState = snap.wifiState
         )
     }
 
@@ -318,15 +304,7 @@ class MainActivity : Activity() {
             updatePermissionCardVisibility()
             startHidForegroundServiceIfPermitted()
             hidService?.refreshEnvironmentAndRegister()
-            val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
-            if (!openSettings && prefs.instantLaunchEnabled && canStartActiveTransport()) {
-                isLaunchingGamepad = true
-                startActivity(
-                    Intent(this, GamepadActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                )
-                finish()
-            }
+            updateLaunchGateAndChecklist(lastSnapshot ?: hidService?.getSnapshot())
         }
     }
 
@@ -337,6 +315,13 @@ class MainActivity : Activity() {
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
         tvStatusDetail = findViewById(R.id.tvStatusDetail)
         btnHeroAction = findViewById(R.id.btnHeroAction)
+
+        tvSetupStep1 = findViewById(R.id.tvSetupStep1)
+        tvSetupStep2 = findViewById(R.id.tvSetupStep2)
+        btnRetryHidSetup = findViewById(R.id.btnRetryHidSetup)
+        tvSetupStep3 = findViewById(R.id.tvSetupStep3)
+        tvSetupHint = findViewById(R.id.tvSetupHint)
+        btnLaunchGamepad = findViewById(R.id.btnLaunchGamepad)
 
         cardPermissions = findViewById(R.id.cardPermissions)
         tvPermissionTitle = findViewById(R.id.tvPermissionTitle)
@@ -630,7 +615,12 @@ class MainActivity : Activity() {
             tvGuideChevron.text = if (isGuideExpanded) "▾" else "▸"
         }
 
-        findViewById<Button>(R.id.btnLaunchGamepad).setOnClickListener {
+        btnRetryHidSetup.setOnClickListener {
+            hidService?.retryHidRegistration()
+            Toast.makeText(this, "Retrying Bluetooth HID registration…", Toast.LENGTH_SHORT).show()
+        }
+
+        btnLaunchGamepad.setOnClickListener {
             launchGamepad()
         }
     }
@@ -694,6 +684,20 @@ class MainActivity : Activity() {
     }
 
     private fun launchGamepad() {
+        val snap = lastSnapshot ?: hidService?.getSnapshot()
+        val canOpen = snap != null && LaunchFlowDecider.canOpenController(
+            transportMode = snap.transportMode,
+            hidState = snap.state,
+            wifiState = snap.wifiState
+        )
+        if (!canOpen) {
+            Toast.makeText(
+                this,
+                "Complete Step 1–3 connection setup first before opening the gamepad.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         isLaunchingGamepad = true
         val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
         intent.removeExtra(EXTRA_OPEN_SETTINGS)
@@ -718,6 +722,7 @@ class MainActivity : Activity() {
         }
         updatePermissionCardVisibility()
         startHidForegroundServiceIfPermitted()
+        updateLaunchGateAndChecklist(lastSnapshot ?: hidService?.getSnapshot())
     }
 
     private fun revertIdentityControls() {
@@ -879,11 +884,11 @@ class MainActivity : Activity() {
         tvHeroRatePill.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
         setPulseColor(R.color.accent_cyan)
         tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-        tvStatusTitle.text = if (isWifi) "Wi-Fi XInput Ready" else "Bluetooth HID Ready"
+        tvStatusTitle.text = if (isWifi) "Initializing Wi-Fi XInput…" else "Initializing Bluetooth HID…"
         tvStatusDetail.text = if (isWifi) {
             "Scan LAN or enter PC IP to connect"
         } else {
-            "Profile: ${profile.displayName} • Select a paired host"
+            "Profile: ${profile.displayName} • Preparing HID gamepad"
         }
         updateHeroActionButton(
             isConnectedOrConnecting = false,
@@ -893,7 +898,185 @@ class MainActivity : Activity() {
         )
         renderIdleBroadcastBadge(profile)
         updateDiscoverableButtonState(null)
+        updateLaunchGateAndChecklist(null)
         cardBtIdentityGuide.visibility = View.GONE
+    }
+
+    private fun updateLaunchGateAndChecklist(snap: HidServiceSnapshot?) {
+        val mode = snap?.transportMode ?: prefs.transportMode
+        val isWifi = mode == TransportMode.WIFI_XINPUT
+        val permsOk = if (isWifi) hasWifiMulticastPermission() else missingBluetoothPermissions().isEmpty()
+        val greenColor = ContextCompat.getColor(this, R.color.accent_emerald)
+        val amberColor = ContextCompat.getColor(this, R.color.status_amber)
+        val redColor = ContextCompat.getColor(this, R.color.status_red)
+        val mutedColor = ContextCompat.getColor(this, R.color.text_secondary)
+
+        val canOpen: Boolean
+        val hostLabel: String
+
+        if (isWifi) {
+            val wifiState = snap?.wifiState ?: WifiConnectionState.IDLE
+            val connectedHost = snap?.connectedWifiHost
+            val step3Ok = wifiState == WifiConnectionState.CONNECTED && connectedHost != null
+            hostLabel = connectedHost?.pcName ?: "Windows PC"
+
+            tvSetupStep1.text = if (permsOk) {
+                "✓ Step 1: Wi-Fi network permissions ready"
+            } else {
+                "● Step 1: Grant Wi-Fi permissions"
+            }
+            tvSetupStep1.setTextColor(if (permsOk) greenColor else amberColor)
+
+            tvSetupStep2.text = if (permsOk) {
+                "✓ Step 2: Same-Wi-Fi Xbox 360 UDP bridge mode active"
+            } else {
+                "• Step 2: Waiting for network permission"
+            }
+            tvSetupStep2.setTextColor(if (permsOk) greenColor else mutedColor)
+            btnRetryHidSetup.visibility = View.GONE
+
+            when (wifiState) {
+                WifiConnectionState.CONNECTED -> {
+                    tvSetupStep3.text = "✓ Step 3: Connected to $hostLabel (XInput Ready)"
+                    tvSetupStep3.setTextColor(greenColor)
+                }
+                WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> {
+                    tvSetupStep3.text = "⏳ Step 3: ${wifiState.label}"
+                    tvSetupStep3.setTextColor(amberColor)
+                }
+                WifiConnectionState.ERROR -> {
+                    tvSetupStep3.text = "✕ Step 3: ${snap?.errorMessage ?: "Connection failed — check Windows bridge"}"
+                    tvSetupStep3.setTextColor(redColor)
+                }
+                WifiConnectionState.IDLE -> {
+                    tvSetupStep3.text = "● Step 3: Run bridge on Windows & tap Connect below"
+                    tvSetupStep3.setTextColor(amberColor)
+                }
+            }
+
+            tvSetupHint.text = if (step3Ok) {
+                "Xbox 360 controller is live on $hostLabel. Tap below to open the gamepad."
+            } else {
+                "Run pc-receiver/Run-DroidPad-XInput-Bridge.bat on Windows, then tap Scan LAN or Connect below. Gamepad unlocks only after Step 3 turns green."
+            }
+
+            canOpen = snap != null && LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.WIFI_XINPUT,
+                hidState = snap.state,
+                wifiState = wifiState
+            )
+            if (!canOpen) {
+                btnLaunchGamepad.text = getString(R.string.btn_launch_locked_connect_wifi)
+            }
+        } else {
+            val hidState = snap?.state ?: HidConnectionState.REGISTERING
+            val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
+            val btOn = snap != null &&
+                hidState != HidConnectionState.BT_DISABLED &&
+                hidState != HidConnectionState.PERMISSION_REQUIRED &&
+                hidState != HidConnectionState.UNSUPPORTED
+            val step1Ok = permsOk && btOn
+
+            tvSetupStep1.text = when {
+                !permsOk -> "● Step 1: Grant Bluetooth permissions below"
+                !btOn -> "● Step 1: Turn On Bluetooth to activate virtual controller"
+                else -> "✓ Step 1: Bluetooth permissions & radio active"
+            }
+            tvSetupStep1.setTextColor(if (step1Ok) greenColor else amberColor)
+
+            val hidRegistered = snap != null && (
+                hidState == HidConnectionState.READY ||
+                    hidState == HidConnectionState.CONNECTING ||
+                    hidState == HidConnectionState.CONNECTED
+                )
+            val identityOk = !prefs.spoofControllerNameEnabled ||
+                snap?.btIdentityHealth == BtIdentityHealth.VERIFIED_CONTROLLER ||
+                snap?.btIdentityHealth == BtIdentityHealth.OEM_RENAME_BLOCKED
+            val step2Ok = step1Ok && hidRegistered && identityOk
+
+            btnRetryHidSetup.visibility = if (step1Ok && !hidRegistered) View.VISIBLE else View.GONE
+
+            when {
+                !step1Ok -> {
+                    tvSetupStep2.text = "• Step 2: Waiting for Step 1 (Bluetooth ON)"
+                    tvSetupStep2.setTextColor(mutedColor)
+                }
+                hidState == HidConnectionState.ERROR -> {
+                    tvSetupStep2.text = "✕ Step 2: ${snap?.errorMessage ?: "HID registration failed"} — tap Retry HID"
+                    tvSetupStep2.setTextColor(redColor)
+                }
+                hidState == HidConnectionState.REGISTERING || !hidRegistered -> {
+                    tvSetupStep2.text = "⏳ Step 2: Registering HID gamepad profile…"
+                    tvSetupStep2.setTextColor(amberColor)
+                }
+                guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE || guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                    tvSetupStep2.text = "● Step 2: Toggle Bluetooth OFF → ON to lock controller name"
+                    tvSetupStep2.setTextColor(amberColor)
+                }
+                else -> {
+                    tvSetupStep2.text = "✓ Step 2: Registered as ${snap?.activeProfile?.btDeviceName ?: "HID Gamepad"}"
+                    tvSetupStep2.setTextColor(greenColor)
+                }
+            }
+
+            hostLabel = snap?.connectedDeviceName ?: "Laptop"
+            val step3Ok = hidState == HidConnectionState.CONNECTED
+            when {
+                step3Ok -> {
+                    tvSetupStep3.text = "✓ Step 3: Connected to $hostLabel (HID Active)"
+                    tvSetupStep3.setTextColor(greenColor)
+                }
+                hidState == HidConnectionState.CONNECTING -> {
+                    tvSetupStep3.text = "⏳ Step 3: Connecting to $hostLabel…"
+                    tvSetupStep3.setTextColor(amberColor)
+                }
+                step2Ok -> {
+                    tvSetupStep3.text = "● Step 3: Tap Discoverable or Connect a paired laptop below"
+                    tvSetupStep3.setTextColor(amberColor)
+                }
+                else -> {
+                    tvSetupStep3.text = "• Step 3: Waiting for HID registration before laptop pairing"
+                    tvSetupStep3.setTextColor(mutedColor)
+                }
+            }
+
+            tvSetupHint.text = if (step3Ok) {
+                "Bluetooth HID is live with $hostLabel. Works in Steam Input, emulators & joy.cpl (use Same-Wi-Fi Xbox for XInput-only games)."
+            } else {
+                "Gamepad stays locked until Step 3 turns green. If phone Bluetooth settings showed connected earlier without Step 3 turning green, Remove old phone entry on Windows, tap Discoverable below, and re-pair."
+            }
+
+            canOpen = snap != null && LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = hidState,
+                wifiState = snap.wifiState
+            )
+            if (!canOpen) {
+                btnLaunchGamepad.setText(
+                    when {
+                        !permsOk -> R.string.btn_launch_locked_perm
+                        !btOn -> R.string.btn_launch_locked_bt_off
+                        guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE ||
+                            guideHealth == BtIdentityHealth.AWAITING_BT_ON -> R.string.btn_launch_locked_cycle
+                        !hidRegistered -> R.string.btn_launch_locked_registering
+                        else -> R.string.btn_launch_locked_connect_bt
+                    }
+                )
+            }
+        }
+
+        if (canOpen) {
+            btnLaunchGamepad.isEnabled = true
+            btnLaunchGamepad.alpha = 1.0f
+            btnLaunchGamepad.setBackgroundResource(R.drawable.bg_cta_button)
+            btnLaunchGamepad.setTextColor(ContextCompat.getColor(this, R.color.bg_obsidian))
+            btnLaunchGamepad.text = getString(R.string.btn_launch_unlocked_fmt, hostLabel)
+        } else {
+            btnLaunchGamepad.isEnabled = false
+            btnLaunchGamepad.alpha = 0.55f
+            btnLaunchGamepad.setBackgroundResource(R.drawable.bg_secondary_button)
+            btnLaunchGamepad.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        }
     }
 
     private fun isDiscoverableReady(snap: HidServiceSnapshot?): Boolean {
@@ -1082,7 +1265,9 @@ class MainActivity : Activity() {
             }
             tvStatusDetail.text = when {
                 snap.errorMessage != null -> snap.errorMessage
-                snap.connectedWifiHost != null ->
+                (snap.wifiState == WifiConnectionState.CONNECTED ||
+                    snap.wifiState == WifiConnectionState.CONNECTING) &&
+                    snap.connectedWifiHost != null ->
                     "${snap.connectedWifiHost.hostIp}:${snap.connectedWifiHost.udpPort} • Same-Wi-Fi XInput"
                 else -> "Ultra-low-latency UDP Xbox 360 bridge"
             }
@@ -1115,6 +1300,7 @@ class MainActivity : Activity() {
 
         renderBtIdentityGuide(snap, guideHealth)
         updateDiscoverableButtonState(snap)
+        updateLaunchGateAndChecklist(snap)
         renderWifiHosts(snap)
         renderPairedBtDevices(snap)
         renderBtBroadcastBadge(snap)

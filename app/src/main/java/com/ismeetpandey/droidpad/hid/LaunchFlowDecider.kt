@@ -1,5 +1,8 @@
 package com.ismeetpandey.droidpad.hid
 
+import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
+import com.ismeetpandey.droidpad.wifi.WifiConnectionState
+
 enum class ServiceStopAction {
     NONE,
     DEMOTE_NOTIFICATION_ONLY,
@@ -10,6 +13,15 @@ enum class ServiceStopAction {
  * Pure decision rules for launch routing and bound foreground-service idle handling.
  */
 object LaunchFlowDecider {
+
+    fun canOpenController(
+        transportMode: TransportMode,
+        hidState: HidConnectionState,
+        wifiState: WifiConnectionState
+    ): Boolean = when (transportMode) {
+        TransportMode.BLUETOOTH_HID -> hidState == HidConnectionState.CONNECTED
+        TransportMode.WIFI_XINPUT -> wifiState == WifiConnectionState.CONNECTED
+    }
 
     fun shouldInstantLaunch(
         openSettingsExtra: Boolean,

@@ -1,6 +1,8 @@
 package com.ismeetpandey.droidpad.hid
 
 import com.ismeetpandey.droidpad.bluetooth.BtIdentityHealth
+import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
+import com.ismeetpandey.droidpad.wifi.WifiConnectionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -147,5 +149,52 @@ class LaunchFlowDeciderTest {
         )
         // Even if BT identity is verified, cycle keepalive off behaves deterministically.
         assertFalse(BtIdentityHealth.VERIFIED_CONTROLLER == BtIdentityHealth.NEEDS_BT_CYCLE)
+    }
+
+    @Test
+    fun controllerOpenGateRequiresLiveConnectedHost() {
+        assertFalse(
+            LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.REGISTERING,
+                wifiState = WifiConnectionState.IDLE
+            )
+        )
+        assertFalse(
+            LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.READY,
+                wifiState = WifiConnectionState.IDLE
+            )
+        )
+        assertFalse(
+            LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.CONNECTING,
+                wifiState = WifiConnectionState.IDLE
+            )
+        )
+        assertTrue(
+            LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.CONNECTED,
+                wifiState = WifiConnectionState.IDLE
+            )
+        )
+
+        assertFalse(
+            LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.WIFI_XINPUT,
+                hidState = HidConnectionState.CONNECTED,
+                wifiState = WifiConnectionState.CONNECTING
+            )
+        )
+        assertTrue(
+            LaunchFlowDecider.canOpenController(
+                transportMode = TransportMode.WIFI_XINPUT,
+                hidState = HidConnectionState.REGISTERING,
+                wifiState = WifiConnectionState.CONNECTED
+            )
+        )
     }
 }
