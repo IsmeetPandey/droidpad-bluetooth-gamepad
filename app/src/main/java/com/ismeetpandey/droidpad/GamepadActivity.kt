@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -48,6 +49,7 @@ class GamepadActivity : Activity(), SensorEventListener {
     private var isBound = false
     private var isSensorRegistered = false
     private var isControllerUiStarted = false
+    private var isSnapshotListenerRegistered = false
     private var isOpeningSettings = false
 
     private var hasTiltBaseline = false
@@ -75,7 +77,9 @@ class GamepadActivity : Activity(), SensorEventListener {
                 svc.setProfile(prefs.profile)
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
                 svc.setControllerUiVisible(isControllerUiStarted)
-                svc.addListener(snapshotListener)
+                if (isControllerUiStarted) {
+                    registerSnapshotListenerIfNeeded()
+                }
                 connectionOverlay.bind(svc, prefs) {
                     onConnectionOverlayClosed()
                 }
@@ -91,6 +95,7 @@ class GamepadActivity : Activity(), SensorEventListener {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            isSnapshotListenerRegistered = false
             hidService = null
             isBound = false
             connectionOverlay.bind(null, prefs)
@@ -137,7 +142,11 @@ class GamepadActivity : Activity(), SensorEventListener {
                 openFullSettings()
             }
             onExitRequested = {
+                clearExternalInputs()
+                canvasView.resetAllInputsAndNotify()
                 hidService?.sendEmptyReport()
+                hidService?.stopWifiDiscovery()
+                hidService?.stopForegroundNotificationIfIdle()
                 finish()
             }
         }
@@ -149,6 +158,9 @@ class GamepadActivity : Activity(), SensorEventListener {
             }
             onLayoutChanged = { layout ->
                 canvasView.setLayout(layout)
+            }
+            onProfileChanged = { profile ->
+                canvasView.setProfile(profile)
             }
             onGyroModeChanged = { mode ->
                 applyGyroMode(mode)
@@ -189,30 +201,28 @@ class GamepadActivity : Activity(), SensorEventListener {
     override fun onStart() {
         super.onStart()
         isControllerUiStarted = true
+        applyWindowAndOrientationPrefs()
         hidService?.setControllerUiVisible(true)
+        registerSnapshotListenerIfNeeded()
     }
 
     override fun onResume() {
         super.onResume()
         isOpeningSettings = false
-        if (prefs.keepScreenOn) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        syncFromPrefs()
         enableImmersiveMode()
-        canvasView.setProfile(prefs.profile)
-        canvasView.setLayout(prefs.controlLayout)
-        canvasView.setDeadzone(prefs.deadzoneFraction())
-        canvasView.setFloatingSticksEnabled(prefs.floatingSticksEnabled)
-        canvasView.setGyroMode(prefs.gyroMode)
-        connectionOverlay.syncFromPrefs()
 
         hidService?.let { svc ->
             svc.setTransportMode(prefs.transportMode)
             svc.setProfile(prefs.profile)
             svc.setRumbleEnabled(prefs.rumbleEnabled)
             svc.refreshEnvironmentAndRegister()
+            svc.autoConnectIfNeeded(
+                lastBtAddress = prefs.lastBtAddress,
+                lastWifiIp = prefs.lastWifiIp,
+                lastWifiPort = prefs.lastWifiPort,
+                lastWifiName = prefs.lastWifiName
+            )
         }
 
         startHidForegroundServiceIfPermitted()
@@ -221,20 +231,27 @@ class GamepadActivity : Activity(), SensorEventListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enableImmersiveMode()
+        if (hasFocus) {
+            enableImmersiveMode()
+        } else {
+            clearExternalInputs()
+            canvasView.resetAllInputsAndNotify()
+        }
     }
 
     override fun onPause() {
-        super.onPause()
         unregisterGyroSensor()
         clearExternalInputs()
         canvasView.resetAllInputsAndNotify()
         hidService?.sendEmptyReport()
+        hidService?.stopWifiDiscovery()
+        super.onPause()
     }
 
     override fun onStop() {
         isControllerUiStarted = false
         hidService?.setControllerUiVisible(false)
+        unregisterSnapshotListener()
         if (!isOpeningSettings && !isChangingConfigurations) {
             hidService?.stopForegroundNotificationIfIdle()
         }
@@ -248,12 +265,48 @@ class GamepadActivity : Activity(), SensorEventListener {
         if (isFinishing) {
             hidService?.stopForegroundNotificationIfIdle()
         }
-        hidService?.removeListener(snapshotListener)
+        unregisterSnapshotListener()
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
         }
         super.onDestroy()
+    }
+
+    private fun syncFromPrefs() {
+        applyWindowAndOrientationPrefs()
+        canvasView.setProfile(prefs.profile)
+        canvasView.setLayout(prefs.controlLayout)
+        canvasView.setDeadzone(prefs.deadzoneFraction())
+        canvasView.setFloatingSticksEnabled(prefs.floatingSticksEnabled)
+        canvasView.setGyroMode(prefs.gyroMode)
+        connectionOverlay.syncFromPrefs()
+    }
+
+    private fun applyWindowAndOrientationPrefs() {
+        if (prefs.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        requestedOrientation = if (prefs.orientationLocked) {
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
+    private fun registerSnapshotListenerIfNeeded() {
+        val svc = hidService ?: return
+        if (!isControllerUiStarted || isSnapshotListenerRegistered) return
+        svc.addListener(snapshotListener)
+        isSnapshotListenerRegistered = true
+    }
+
+    private fun unregisterSnapshotListener() {
+        if (!isSnapshotListenerRegistered) return
+        hidService?.removeListener(snapshotListener)
+        isSnapshotListenerRegistered = false
     }
 
     @Suppress("DEPRECATION")

@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -42,42 +44,87 @@ class MainActivity : Activity() {
     }
 
     private lateinit var prefs: PrefsStore
+
+    // Hero Telemetry Card
+    private lateinit var viewHeroPulseDot: View
+    private lateinit var tvHeroTransportBadge: TextView
+    private lateinit var tvHeroRatePill: TextView
     private lateinit var tvStatusTitle: TextView
     private lateinit var tvStatusDetail: TextView
+    private lateinit var btnHeroAction: Button
+
+    // Permissions Card
     private lateinit var cardPermissions: LinearLayout
-    private lateinit var transportContainer: LinearLayout
-    private lateinit var cardWifiHosts: LinearLayout
+    private lateinit var tvPermissionTitle: TextView
+    private lateinit var tvPermissionDesc: TextView
+    private lateinit var btnGrantPermissions: Button
+    private lateinit var btnDismissPermissions: Button
+
+    // 2-Segment Mode Switcher + Conditional Panels
+    private lateinit var btnSegmentWifi: Button
+    private lateinit var btnSegmentBt: Button
+    private lateinit var sectionWifiMain: LinearLayout
     private lateinit var tvMainWifiStatus: TextView
     private lateinit var mainWifiHostsContainer: LinearLayout
+    private lateinit var btnToggleManualIp: Button
+    private lateinit var manualWifiInputGroup: LinearLayout
     private lateinit var etMainWifiIp: EditText
     private lateinit var etMainWifiPort: EditText
-    private lateinit var cardBluetoothHosts: LinearLayout
-    private lateinit var layoutContainer: LinearLayout
-    private lateinit var profileContainer: LinearLayout
+    private lateinit var sectionBluetoothMain: LinearLayout
     private lateinit var pairedDevicesContainer: LinearLayout
+    private lateinit var tvProfileSubtitle: TextView
+    private lateinit var btnProfileXbox: Button
+    private lateinit var btnProfilePs: Button
+    private lateinit var btnProfileSwitch: Button
+    private lateinit var btnProfileArcade: Button
 
+    // Control Layout 3-Chip Strip
+    private lateinit var btnMainLayoutPro: Button
+    private lateinit var btnMainLayoutRacing: Button
+    private lateinit var btnMainLayoutArcade: Button
+    private lateinit var tvLayoutSubtitle: TextView
+
+    // Ergonomics & Hardware Card
     private lateinit var btnMainGyroOff: Button
     private lateinit var btnMainGyroTilt: Button
     private lateinit var btnMainGyroAim: Button
-    private lateinit var tvGyroSensLabel: TextView
+    private lateinit var gyroTuningContainer: LinearLayout
+    private lateinit var tvGyroSensValue: TextView
     private lateinit var seekGyroSensitivity: SeekBar
+    private lateinit var switchGyroInvertY: Switch
 
-    private lateinit var tvDeadzoneLabel: TextView
+    private lateinit var tvDeadzoneValue: TextView
     private lateinit var seekDeadzone: SeekBar
-    private lateinit var switchInstantLaunch: Switch
     private lateinit var switchFloatingSticks: Switch
     private lateinit var switchVolumeTriggers: Switch
+    private lateinit var rowSwitchRumble: LinearLayout
     private lateinit var switchRumble: Switch
     private lateinit var switchHaptics: Switch
+    private lateinit var switchKeepScreenOn: Switch
+    private lateinit var switchOrientationLocked: Switch
+    private lateinit var switchInstantLaunch: Switch
+
+    // Collapsible Guide
+    private lateinit var rowGuideHeader: LinearLayout
+    private lateinit var tvGuideChevron: TextView
+    private lateinit var guideContentContainer: LinearLayout
 
     private var hidService: HidGamepadService? = null
     private var isBound = false
+    private var isActivityStarted = false
     private var isActivityResumed = false
-    private val transportCardViews = mutableMapOf<TransportMode, LinearLayout>()
-    private val layoutCardViews = mutableMapOf<ControlLayout, LinearLayout>()
-    private val profileCardViews = mutableMapOf<ControllerProfile, LinearLayout>()
+    private var isSnapshotListenerRegistered = false
+    private var isSyncingUi = false
+    private var isManualWifiExpanded = false
+    private var isGuideExpanded = false
+    private var notificationPromptDismissed = false
+
+    private var lastRenderedWifiSignature: String? = null
+    private var lastRenderedBtSignature: String? = null
+    private var lastSnapshot: HidServiceSnapshot? = null
 
     private val snapshotListener: (HidServiceSnapshot) -> Unit = { snap ->
+        lastSnapshot = snap
         renderSnapshot(snap)
     }
 
@@ -88,7 +135,9 @@ class MainActivity : Activity() {
                 svc.setTransportMode(prefs.transportMode)
                 svc.setProfile(prefs.profile)
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
-                svc.addListener(snapshotListener)
+                if (isActivityStarted) {
+                    registerSnapshotListenerIfNeeded()
+                }
                 svc.refreshEnvironmentAndRegister()
                 if (isActivityResumed && prefs.transportMode == TransportMode.WIFI_XINPUT) {
                     svc.startWifiDiscovery()
@@ -98,6 +147,7 @@ class MainActivity : Activity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            isSnapshotListenerRegistered = false
             hidService = null
             isBound = false
         }
@@ -118,42 +168,10 @@ class MainActivity : Activity() {
         }
 
         setContentView(R.layout.activity_main)
-
-        tvStatusTitle = findViewById(R.id.tvStatusTitle)
-        tvStatusDetail = findViewById(R.id.tvStatusDetail)
-        cardPermissions = findViewById(R.id.cardPermissions)
-        transportContainer = findViewById(R.id.transportContainer)
-        cardWifiHosts = findViewById(R.id.cardWifiHosts)
-        tvMainWifiStatus = findViewById(R.id.tvMainWifiStatus)
-        mainWifiHostsContainer = findViewById(R.id.mainWifiHostsContainer)
-        etMainWifiIp = findViewById(R.id.etMainWifiIp)
-        etMainWifiPort = findViewById(R.id.etMainWifiPort)
-        cardBluetoothHosts = findViewById(R.id.cardBluetoothHosts)
-        layoutContainer = findViewById(R.id.layoutContainer)
-        profileContainer = findViewById(R.id.profileContainer)
-        pairedDevicesContainer = findViewById(R.id.pairedDevicesContainer)
-
-        btnMainGyroOff = findViewById(R.id.btnMainGyroOff)
-        btnMainGyroTilt = findViewById(R.id.btnMainGyroTilt)
-        btnMainGyroAim = findViewById(R.id.btnMainGyroAim)
-        tvGyroSensLabel = findViewById(R.id.tvGyroSensLabel)
-        seekGyroSensitivity = findViewById(R.id.seekGyroSensitivity)
-
-        tvDeadzoneLabel = findViewById(R.id.tvDeadzoneLabel)
-        seekDeadzone = findViewById(R.id.seekDeadzone)
-        switchInstantLaunch = findViewById(R.id.switchInstantLaunch)
-        switchFloatingSticks = findViewById(R.id.switchFloatingSticks)
-        switchVolumeTriggers = findViewById(R.id.switchVolumeTriggers)
-        switchRumble = findViewById(R.id.switchRumble)
-        switchHaptics = findViewById(R.id.switchHaptics)
-
-        buildTransportCards()
-        buildLayoutCards()
-        buildProfileCards()
+        bindViews()
         setupControls()
+        syncUiFromPrefs()
         startAndBindHidService()
-        updatePermissionCardVisibility()
-        updateTransportHostCardVisibility(prefs.transportMode)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -163,21 +181,28 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+        registerSnapshotListenerIfNeeded()
+    }
+
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
         if (!::tvStatusTitle.isInitialized) return
+        syncUiFromPrefs()
         updatePermissionCardVisibility()
         startHidForegroundServiceIfPermitted()
-        hidService?.refreshEnvironmentAndRegister()
-        if (prefs.transportMode == TransportMode.WIFI_XINPUT) {
-            hidService?.startWifiDiscovery()
+        hidService?.let { svc ->
+            svc.setTransportMode(prefs.transportMode)
+            svc.setProfile(prefs.profile)
+            svc.setRumbleEnabled(prefs.rumbleEnabled)
+            svc.refreshEnvironmentAndRegister()
+            if (prefs.transportMode == TransportMode.WIFI_XINPUT) {
+                svc.startWifiDiscovery()
+            }
         }
-        highlightSelectedTransport(prefs.transportMode)
-        highlightSelectedLayout(prefs.controlLayout)
-        highlightSelectedProfile(prefs.profile)
-        highlightGyroMode(prefs.gyroMode)
-        updateTransportHostCardVisibility(prefs.transportMode)
     }
 
     override fun onPause() {
@@ -186,11 +211,18 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        isActivityStarted = false
+        unregisterSnapshotListener()
+        hidService?.stopWifiDiscovery()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         if (isFinishing && isTaskRoot) {
             hidService?.stopForegroundNotificationIfIdle()
         }
-        hidService?.removeListener(snapshotListener)
+        unregisterSnapshotListener()
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
@@ -219,13 +251,715 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun bindViews() {
+        viewHeroPulseDot = findViewById(R.id.viewHeroPulseDot)
+        tvHeroTransportBadge = findViewById(R.id.tvHeroTransportBadge)
+        tvHeroRatePill = findViewById(R.id.tvHeroRatePill)
+        tvStatusTitle = findViewById(R.id.tvStatusTitle)
+        tvStatusDetail = findViewById(R.id.tvStatusDetail)
+        btnHeroAction = findViewById(R.id.btnHeroAction)
+
+        cardPermissions = findViewById(R.id.cardPermissions)
+        tvPermissionTitle = findViewById(R.id.tvPermissionTitle)
+        tvPermissionDesc = findViewById(R.id.tvPermissionDesc)
+        btnGrantPermissions = findViewById(R.id.btnGrantPermissions)
+        btnDismissPermissions = findViewById(R.id.btnDismissPermissions)
+
+        btnSegmentWifi = findViewById(R.id.btnSegmentWifi)
+        btnSegmentBt = findViewById(R.id.btnSegmentBt)
+        sectionWifiMain = findViewById(R.id.sectionWifiMain)
+        tvMainWifiStatus = findViewById(R.id.tvMainWifiStatus)
+        mainWifiHostsContainer = findViewById(R.id.mainWifiHostsContainer)
+        btnToggleManualIp = findViewById(R.id.btnToggleManualIp)
+        manualWifiInputGroup = findViewById(R.id.manualWifiInputGroup)
+        etMainWifiIp = findViewById(R.id.etMainWifiIp)
+        etMainWifiPort = findViewById(R.id.etMainWifiPort)
+        sectionBluetoothMain = findViewById(R.id.sectionBluetoothMain)
+        pairedDevicesContainer = findViewById(R.id.pairedDevicesContainer)
+        tvProfileSubtitle = findViewById(R.id.tvProfileSubtitle)
+        btnProfileXbox = findViewById(R.id.btnProfileXbox)
+        btnProfilePs = findViewById(R.id.btnProfilePs)
+        btnProfileSwitch = findViewById(R.id.btnProfileSwitch)
+        btnProfileArcade = findViewById(R.id.btnProfileArcade)
+
+        btnMainLayoutPro = findViewById(R.id.btnMainLayoutPro)
+        btnMainLayoutRacing = findViewById(R.id.btnMainLayoutRacing)
+        btnMainLayoutArcade = findViewById(R.id.btnMainLayoutArcade)
+        tvLayoutSubtitle = findViewById(R.id.tvLayoutSubtitle)
+
+        btnMainGyroOff = findViewById(R.id.btnMainGyroOff)
+        btnMainGyroTilt = findViewById(R.id.btnMainGyroTilt)
+        btnMainGyroAim = findViewById(R.id.btnMainGyroAim)
+        gyroTuningContainer = findViewById(R.id.gyroTuningContainer)
+        tvGyroSensValue = findViewById(R.id.tvGyroSensValue)
+        seekGyroSensitivity = findViewById(R.id.seekGyroSensitivity)
+        switchGyroInvertY = findViewById(R.id.switchGyroInvertY)
+
+        tvDeadzoneValue = findViewById(R.id.tvDeadzoneValue)
+        seekDeadzone = findViewById(R.id.seekDeadzone)
+        switchFloatingSticks = findViewById(R.id.switchFloatingSticks)
+        switchVolumeTriggers = findViewById(R.id.switchVolumeTriggers)
+        rowSwitchRumble = findViewById(R.id.rowSwitchRumble)
+        switchRumble = findViewById(R.id.switchRumble)
+        switchHaptics = findViewById(R.id.switchHaptics)
+        switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
+        switchOrientationLocked = findViewById(R.id.switchOrientationLocked)
+        switchInstantLaunch = findViewById(R.id.switchInstantLaunch)
+
+        rowGuideHeader = findViewById(R.id.rowGuideHeader)
+        tvGuideChevron = findViewById(R.id.tvGuideChevron)
+        guideContentContainer = findViewById(R.id.guideContentContainer)
+    }
+
+    private fun setupControls() {
+        btnHeroAction.setOnClickListener {
+            onHeroActionClicked()
+        }
+
+        btnGrantPermissions.setOnClickListener {
+            requestMissingPermissions()
+        }
+        btnDismissPermissions.setOnClickListener {
+            notificationPromptDismissed = true
+            updatePermissionCardVisibility()
+        }
+
+        btnSegmentWifi.setOnClickListener { selectTransportMode(TransportMode.WIFI_XINPUT) }
+        btnSegmentBt.setOnClickListener { selectTransportMode(TransportMode.BLUETOOTH_HID) }
+
+        findViewById<Button>(R.id.btnMainScanWifi).setOnClickListener {
+            hidService?.startWifiDiscovery()
+        }
+
+        btnToggleManualIp.setOnClickListener {
+            isManualWifiExpanded = !isManualWifiExpanded
+            manualWifiInputGroup.visibility = if (isManualWifiExpanded) View.VISIBLE else View.GONE
+            btnToggleManualIp.text = if (isManualWifiExpanded) "Hide Manual IP" else getString(R.string.btn_manual_ip)
+            applyChipStyle(btnToggleManualIp, isManualWifiExpanded)
+        }
+
+        findViewById<Button>(R.id.btnMainWifiConnect).setOnClickListener {
+            val ip = etMainWifiIp.text.toString().trim()
+            val port = etMainWifiPort.text.toString().trim().toIntOrNull()
+                ?: WifiXInputProtocol.DEFAULT_DATA_PORT
+            if (ip.isEmpty() || port !in 1..65535) {
+                Toast.makeText(this, "Enter a valid PC IP address and port (1-65535)", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            prefs.lastWifiIp = ip
+            prefs.lastWifiPort = port
+            prefs.lastWifiName = ip
+            prefs.transportMode = TransportMode.WIFI_XINPUT
+            highlightSelectedTransport(TransportMode.WIFI_XINPUT)
+            updateTransportHostCardVisibility(TransportMode.WIFI_XINPUT)
+            hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
+            hidService?.connectWifiManual(ip, port)
+        }
+
+        findViewById<Button>(R.id.btnDiscoverable).setOnClickListener {
+            val missingBt = missingBluetoothPermissions()
+            if (missingBt.isNotEmpty()) {
+                ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
+                return@setOnClickListener
+            }
+            val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+            }
+            try {
+                startActivity(discoverableIntent)
+            } catch (_: SecurityException) {
+                requestMissingPermissions()
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, "Bluetooth discoverability unavailable on this device", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnProfileXbox.setOnClickListener { selectProfile(ControllerProfile.UNIVERSAL_XBOX) }
+        btnProfilePs.setOnClickListener { selectProfile(ControllerProfile.PLAYSTATION_STYLE) }
+        btnProfileSwitch.setOnClickListener { selectProfile(ControllerProfile.SWITCH_STYLE) }
+        btnProfileArcade.setOnClickListener { selectProfile(ControllerProfile.MOBILE_ARCADE) }
+
+        btnMainLayoutPro.setOnClickListener { selectLayout(ControlLayout.PRO_STANDARD) }
+        btnMainLayoutRacing.setOnClickListener { selectLayout(ControlLayout.RACING_WHEEL) }
+        btnMainLayoutArcade.setOnClickListener { selectLayout(ControlLayout.ARCADE_FIGHTER) }
+
+        btnMainGyroOff.setOnClickListener { selectGyroMode(GyroMode.OFF) }
+        btnMainGyroTilt.setOnClickListener { selectGyroMode(GyroMode.TILT_STEER) }
+        btnMainGyroAim.setOnClickListener { selectGyroMode(GyroMode.GYRO_AIM) }
+
+        seekGyroSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (isSyncingUi) return
+                val pct = (progress + 50).coerceIn(50, 200)
+                prefs.gyroSensitivityPercent = pct
+                tvGyroSensValue.text = "$pct%"
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        switchGyroInvertY.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.gyroInvertY = isChecked
+        }
+
+        seekDeadzone.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (isSyncingUi) return
+                val pct = (progress + 5).coerceIn(5, 30)
+                prefs.deadzonePercent = pct
+                tvDeadzoneValue.text = "$pct%"
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        switchFloatingSticks.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.floatingSticksEnabled = isChecked
+        }
+
+        switchVolumeTriggers.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.volumeTriggersEnabled = isChecked
+        }
+
+        switchRumble.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.rumbleEnabled = isChecked
+            hidService?.setRumbleEnabled(isChecked)
+        }
+
+        switchHaptics.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.hapticsEnabled = isChecked
+        }
+
+        switchKeepScreenOn.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.keepScreenOn = isChecked
+        }
+
+        switchOrientationLocked.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.orientationLocked = isChecked
+        }
+
+        switchInstantLaunch.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.instantLaunchEnabled = isChecked
+        }
+
+        findViewById<Button>(R.id.btnTestRumbleHaptics).setOnClickListener {
+            hidService?.testHapticAndRumble()
+        }
+
+        rowGuideHeader.setOnClickListener {
+            isGuideExpanded = !isGuideExpanded
+            guideContentContainer.visibility = if (isGuideExpanded) View.VISIBLE else View.GONE
+            tvGuideChevron.text = if (isGuideExpanded) "▾" else "▸"
+        }
+
+        findViewById<Button>(R.id.btnLaunchGamepad).setOnClickListener {
+            launchGamepad()
+        }
+    }
+
+    private fun syncUiFromPrefs() {
+        isSyncingUi = true
+        try {
+            val mode = prefs.transportMode
+            highlightSelectedTransport(mode)
+            updateTransportHostCardVisibility(mode)
+            highlightSelectedProfile(prefs.profile)
+            highlightSelectedLayout(prefs.controlLayout)
+            highlightGyroMode(prefs.gyroMode)
+
+            val gyroSens = prefs.gyroSensitivityPercent
+            tvGyroSensValue.text = "$gyroSens%"
+            seekGyroSensitivity.progress = gyroSens - 50
+            switchGyroInvertY.isChecked = prefs.gyroInvertY
+
+            val dz = prefs.deadzonePercent
+            tvDeadzoneValue.text = "$dz%"
+            seekDeadzone.progress = dz - 5
+
+            switchFloatingSticks.isChecked = prefs.floatingSticksEnabled
+            switchVolumeTriggers.isChecked = prefs.volumeTriggersEnabled
+            switchRumble.isChecked = prefs.rumbleEnabled
+            switchHaptics.isChecked = prefs.hapticsEnabled
+            switchKeepScreenOn.isChecked = prefs.keepScreenOn
+            switchOrientationLocked.isChecked = prefs.orientationLocked
+            switchInstantLaunch.isChecked = prefs.instantLaunchEnabled
+
+            if (!etMainWifiIp.hasFocus()) {
+                etMainWifiIp.setText(prefs.lastWifiIp ?: "")
+            }
+            if (!etMainWifiPort.hasFocus()) {
+                etMainWifiPort.setText(prefs.lastWifiPort.toString())
+            }
+
+            val snap = lastSnapshot ?: hidService?.getSnapshot()
+            if (snap != null) {
+                renderSnapshot(snap)
+            } else {
+                renderIdleHero(mode)
+            }
+        } finally {
+            isSyncingUi = false
+        }
+    }
+
+    private fun registerSnapshotListenerIfNeeded() {
+        val svc = hidService ?: return
+        if (!isActivityStarted || isSnapshotListenerRegistered) return
+        svc.addListener(snapshotListener)
+        isSnapshotListenerRegistered = true
+    }
+
+    private fun unregisterSnapshotListener() {
+        if (!isSnapshotListenerRegistered) return
+        hidService?.removeListener(snapshotListener)
+        isSnapshotListenerRegistered = false
+    }
+
     private fun launchGamepad() {
+        val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
         startActivity(
             Intent(this, GamepadActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         )
-        if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+        if (!openSettings && prefs.instantLaunchEnabled) {
             finish()
+        }
+    }
+
+    private fun selectTransportMode(mode: TransportMode) {
+        prefs.transportMode = mode
+        highlightSelectedTransport(mode)
+        updateTransportHostCardVisibility(mode)
+        hidService?.setTransportMode(mode)
+        if (mode == TransportMode.WIFI_XINPUT) {
+            hidService?.startWifiDiscovery()
+        } else {
+            hidService?.stopWifiDiscovery()
+        }
+        updatePermissionCardVisibility()
+        startHidForegroundServiceIfPermitted()
+    }
+
+    private fun selectProfile(profile: ControllerProfile) {
+        prefs.profile = profile
+        highlightSelectedProfile(profile)
+        hidService?.setProfile(profile)
+    }
+
+    private fun selectLayout(layout: ControlLayout) {
+        prefs.controlLayout = layout
+        highlightSelectedLayout(layout)
+    }
+
+    private fun selectGyroMode(mode: GyroMode) {
+        prefs.gyroMode = mode
+        highlightGyroMode(mode)
+    }
+
+    private fun highlightSelectedTransport(selected: TransportMode) {
+        val isWifi = selected == TransportMode.WIFI_XINPUT
+        applySegmentStyle(btnSegmentWifi, isWifi)
+        applySegmentStyle(btnSegmentBt, !isWifi)
+    }
+
+    private fun updateTransportHostCardVisibility(mode: TransportMode) {
+        val isWifi = mode == TransportMode.WIFI_XINPUT
+        sectionWifiMain.visibility = if (isWifi) View.VISIBLE else View.GONE
+        sectionBluetoothMain.visibility = if (isWifi) View.GONE else View.VISIBLE
+        rowSwitchRumble.visibility = if (isWifi) View.VISIBLE else View.GONE
+    }
+
+    private fun highlightSelectedProfile(selected: ControllerProfile) {
+        applyChipStyle(btnProfileXbox, selected == ControllerProfile.UNIVERSAL_XBOX)
+        applyChipStyle(btnProfilePs, selected == ControllerProfile.PLAYSTATION_STYLE)
+        applyChipStyle(btnProfileSwitch, selected == ControllerProfile.SWITCH_STYLE)
+        applyChipStyle(btnProfileArcade, selected == ControllerProfile.MOBILE_ARCADE)
+        tvProfileSubtitle.text = "${selected.displayName} • ${selected.sdpName}"
+    }
+
+    private fun highlightSelectedLayout(selected: ControlLayout) {
+        applyChipStyle(btnMainLayoutPro, selected == ControlLayout.PRO_STANDARD)
+        applyChipStyle(btnMainLayoutRacing, selected == ControlLayout.RACING_WHEEL)
+        applyChipStyle(btnMainLayoutArcade, selected == ControlLayout.ARCADE_FIGHTER)
+        tvLayoutSubtitle.text = selected.subtitle
+    }
+
+    private fun highlightGyroMode(mode: GyroMode) {
+        applyChipStyle(btnMainGyroOff, mode == GyroMode.OFF)
+        applyChipStyle(btnMainGyroTilt, mode == GyroMode.TILT_STEER)
+        applyChipStyle(btnMainGyroAim, mode == GyroMode.GYRO_AIM)
+        gyroTuningContainer.visibility = if (mode == GyroMode.OFF) View.GONE else View.VISIBLE
+    }
+
+    private fun applySegmentStyle(button: Button, active: Boolean) {
+        button.setBackgroundResource(if (active) R.drawable.bg_segment_active else R.drawable.bg_chip_idle)
+        button.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (active) R.color.text_primary else R.color.text_secondary
+            )
+        )
+    }
+
+    private fun applyChipStyle(button: Button, active: Boolean) {
+        button.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip_idle)
+        button.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (active) R.color.text_primary else R.color.text_secondary
+            )
+        )
+    }
+
+    private fun renderIdleHero(mode: TransportMode) {
+        val isWifi = mode == TransportMode.WIFI_XINPUT
+        tvHeroTransportBadge.text = if (isWifi) "Wi-Fi Xbox" else "Bluetooth HID"
+        tvHeroRatePill.text = getString(R.string.hero_rate_standby)
+        tvHeroRatePill.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        setPulseColor(R.color.accent_cyan)
+        tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        tvStatusTitle.text = if (isWifi) "Wi-Fi XInput Ready" else "Bluetooth HID Ready"
+        tvStatusDetail.text = if (isWifi) {
+            "Scan LAN or enter PC IP to connect"
+        } else {
+            "Profile: ${prefs.profile.displayName} • Select a paired host"
+        }
+        updateHeroActionButton(
+            isConnectedOrConnecting = false,
+            hasSavedTarget = hasSavedReconnectTarget(mode, emptyList())
+        )
+    }
+
+    private fun renderSnapshot(snap: HidServiceSnapshot) {
+        val isWifi = snap.transportMode == TransportMode.WIFI_XINPUT
+        highlightSelectedTransport(snap.transportMode)
+        updateTransportHostCardVisibility(snap.transportMode)
+        highlightSelectedProfile(snap.activeProfile)
+
+        tvHeroTransportBadge.text = if (isWifi) "Wi-Fi Xbox" else "Bluetooth HID"
+        if (snap.reportHz > 0) {
+            tvHeroRatePill.text = "${snap.reportHz} Hz"
+            tvHeroRatePill.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
+        } else {
+            tvHeroRatePill.text = getString(R.string.hero_rate_standby)
+            tvHeroRatePill.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        }
+
+        val isConnectedOrConnecting: Boolean
+        if (isWifi) {
+            isConnectedOrConnecting = snap.wifiState == WifiConnectionState.CONNECTED ||
+                snap.wifiState == WifiConnectionState.CONNECTING
+
+            val wifiColor = when (snap.wifiState) {
+                WifiConnectionState.CONNECTED -> R.color.accent_emerald
+                WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> R.color.status_amber
+                WifiConnectionState.ERROR -> R.color.status_red
+                WifiConnectionState.IDLE -> R.color.accent_cyan
+            }
+            setPulseColor(wifiColor)
+            tvStatusTitle.setTextColor(ContextCompat.getColor(this, wifiColor))
+            tvStatusTitle.text = when (snap.wifiState) {
+                WifiConnectionState.CONNECTED ->
+                    "Connected to ${snap.connectedWifiHost?.pcName ?: "PC"}"
+                WifiConnectionState.CONNECTING ->
+                    "Connecting to ${snap.connectedWifiHost?.pcName ?: "PC"}…"
+                else -> snap.wifiState.label
+            }
+            tvStatusDetail.text = when {
+                snap.errorMessage != null -> snap.errorMessage
+                snap.connectedWifiHost != null ->
+                    "${snap.connectedWifiHost.hostIp}:${snap.connectedWifiHost.udpPort} • Same-Wi-Fi XInput"
+                else -> "Ultra-low-latency UDP Xbox 360 bridge"
+            }
+        } else {
+            isConnectedOrConnecting = snap.state == HidConnectionState.CONNECTED ||
+                snap.state == HidConnectionState.CONNECTING
+
+            val statusColor = when (snap.state) {
+                HidConnectionState.CONNECTED -> R.color.accent_emerald
+                HidConnectionState.CONNECTING, HidConnectionState.REGISTERING -> R.color.status_amber
+                HidConnectionState.ERROR,
+                HidConnectionState.BT_DISABLED,
+                HidConnectionState.UNSUPPORTED -> R.color.status_red
+                else -> R.color.accent_cyan
+            }
+            setPulseColor(statusColor)
+            tvStatusTitle.setTextColor(ContextCompat.getColor(this, statusColor))
+            tvStatusTitle.text = when (snap.state) {
+                HidConnectionState.CONNECTED -> "Connected to ${snap.connectedDeviceName ?: "Host"}"
+                HidConnectionState.CONNECTING -> "Connecting to ${snap.connectedDeviceName ?: "Host"}…"
+                else -> snap.state.label
+            }
+            tvStatusDetail.text = snap.errorMessage
+                ?: "Profile: ${snap.activeProfile.displayName} • ${snap.activeProfile.sdpName}"
+        }
+
+        val hasSavedTarget = hasSavedReconnectTarget(snap.transportMode, snap.pairedDevices)
+        updateHeroActionButton(isConnectedOrConnecting, hasSavedTarget)
+
+        renderWifiHosts(snap)
+        renderPairedBtDevices(snap)
+    }
+
+    private fun setPulseColor(colorRes: Int) {
+        viewHeroPulseDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, colorRes))
+    }
+
+    private fun hasSavedReconnectTarget(
+        mode: TransportMode,
+        pairedDevices: List<com.ismeetpandey.droidpad.bluetooth.PairedDeviceUi>
+    ): Boolean {
+        return if (mode == TransportMode.WIFI_XINPUT) {
+            !prefs.lastWifiIp.isNullOrBlank()
+        } else {
+            val savedAddr = prefs.lastBtAddress
+            !savedAddr.isNullOrBlank() && (pairedDevices.isEmpty() || pairedDevices.any { it.address == savedAddr })
+        }
+    }
+
+    private fun updateHeroActionButton(isConnectedOrConnecting: Boolean, hasSavedTarget: Boolean) {
+        if (isConnectedOrConnecting) {
+            btnHeroAction.text = getString(R.string.hero_action_disconnect)
+            btnHeroAction.setBackgroundResource(R.drawable.bg_danger_button)
+            btnHeroAction.setTextColor(ContextCompat.getColor(this, R.color.status_red))
+        } else if (hasSavedTarget) {
+            btnHeroAction.text = getString(R.string.hero_action_reconnect)
+            btnHeroAction.setBackgroundResource(R.drawable.bg_secondary_button)
+            btnHeroAction.setTextColor(ContextCompat.getColor(this, R.color.accent_cyan))
+        } else {
+            btnHeroAction.text = getString(R.string.hero_action_test)
+            btnHeroAction.setBackgroundResource(R.drawable.bg_secondary_button)
+            btnHeroAction.setTextColor(ContextCompat.getColor(this, R.color.accent_cyan))
+        }
+    }
+
+    private fun onHeroActionClicked() {
+        val snap = lastSnapshot ?: hidService?.getSnapshot()
+        val mode = snap?.transportMode ?: prefs.transportMode
+        val isWifi = mode == TransportMode.WIFI_XINPUT
+        val isConnectedOrConnecting = if (snap == null) {
+            false
+        } else if (isWifi) {
+            snap.wifiState == WifiConnectionState.CONNECTED ||
+                snap.wifiState == WifiConnectionState.CONNECTING
+        } else {
+            snap.state == HidConnectionState.CONNECTED ||
+                snap.state == HidConnectionState.CONNECTING
+        }
+
+        if (isConnectedOrConnecting) {
+            if (isWifi) {
+                hidService?.disconnectWifiHost()
+            } else {
+                hidService?.disconnectCurrentDevice()
+            }
+            return
+        }
+
+        if (isWifi) {
+            val ip = prefs.lastWifiIp
+            if (!ip.isNullOrBlank()) {
+                hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
+                hidService?.connectWifiManual(ip, prefs.lastWifiPort)
+            } else {
+                hidService?.testHapticAndRumble()
+            }
+        } else {
+            val addr = prefs.lastBtAddress
+            if (!addr.isNullOrBlank()) {
+                hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)
+                hidService?.connectDevice(addr)
+            } else {
+                hidService?.testHapticAndRumble()
+            }
+        }
+    }
+
+    private fun renderWifiHosts(snap: HidServiceSnapshot) {
+        val wifiColor = when (snap.wifiState) {
+            WifiConnectionState.CONNECTED -> R.color.accent_emerald
+            WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> R.color.status_amber
+            WifiConnectionState.ERROR -> R.color.status_red
+            WifiConnectionState.IDLE -> R.color.text_secondary
+        }
+        tvMainWifiStatus.setTextColor(ContextCompat.getColor(this, wifiColor))
+        val rateText = if (snap.reportHz > 0) "${snap.reportHz} Hz" else "Standby"
+        tvMainWifiStatus.text = when (snap.wifiState) {
+            WifiConnectionState.CONNECTED ->
+                "Connected to ${snap.connectedWifiHost?.pcName} (${snap.connectedWifiHost?.hostIp}) • $rateText"
+            WifiConnectionState.ERROR ->
+                snap.errorMessage ?: snap.wifiState.label
+            else -> snap.wifiState.label
+        }
+
+        val signature = if (snap.discoveredWifiHosts.isEmpty()) {
+            "EMPTY"
+        } else {
+            snap.discoveredWifiHosts.joinToString(";") { host ->
+                val isConnected = snap.wifiState == WifiConnectionState.CONNECTED &&
+                    snap.connectedWifiHost?.hostIp == host.hostIp &&
+                    snap.connectedWifiHost.udpPort == host.udpPort
+                "${host.pcName}|${host.hostIp}|${host.udpPort}|$isConnected"
+            }
+        }
+        if (signature == lastRenderedWifiSignature) return
+        lastRenderedWifiSignature = signature
+
+        mainWifiHostsContainer.removeAllViews()
+        val dp = resources.displayMetrics.density
+        if (snap.discoveredWifiHosts.isEmpty()) {
+            mainWifiHostsContainer.addView(TextView(this).apply {
+                text = "No PC bridge found yet. Run Run-DroidPad-XInput-Bridge.bat on Windows and tap Scan LAN."
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                textSize = 12f
+            })
+            return
+        }
+
+        for (host in snap.discoveredWifiHosts) {
+            val isConnected = snap.wifiState == WifiConnectionState.CONNECTED &&
+                snap.connectedWifiHost?.hostIp == host.hostIp &&
+                snap.connectedWifiHost.udpPort == host.udpPort
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (5 * dp).toInt(), 0, (5 * dp).toInt())
+            }
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            info.addView(TextView(this).apply {
+                text = host.pcName
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            info.addView(TextView(this).apply {
+                text = "${host.hostIp}:${host.udpPort}"
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                textSize = 11f
+                typeface = Typeface.MONOSPACE
+            })
+            val btn = Button(this).apply {
+                text = if (isConnected) "Disconnect" else "Connect"
+                isAllCaps = false
+                textSize = 12f
+                stateListAnimator = null
+                minimumHeight = (48 * dp).toInt()
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (isConnected) R.color.status_red else R.color.accent_cyan
+                    )
+                )
+                setBackgroundResource(
+                    if (isConnected) R.drawable.bg_danger_button else R.drawable.bg_secondary_button
+                )
+                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+                setOnClickListener {
+                    if (isConnected) {
+                        hidService?.disconnectWifiHost()
+                    } else {
+                        prefs.lastWifiIp = host.hostIp
+                        prefs.lastWifiPort = host.udpPort
+                        prefs.lastWifiName = host.pcName
+                        prefs.transportMode = TransportMode.WIFI_XINPUT
+                        hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
+                        hidService?.connectWifiHost(host)
+                    }
+                }
+            }
+            row.addView(info)
+            row.addView(btn)
+            mainWifiHostsContainer.addView(row)
+        }
+    }
+
+    private fun renderPairedBtDevices(snap: HidServiceSnapshot) {
+        val signature = if (snap.pairedDevices.isEmpty()) {
+            "EMPTY"
+        } else {
+            snap.pairedDevices.joinToString(";") { "${it.name}|${it.address}|${it.isConnected}" }
+        }
+        if (signature == lastRenderedBtSignature) return
+        lastRenderedBtSignature = signature
+
+        pairedDevicesContainer.removeAllViews()
+        val dp = resources.displayMetrics.density
+        if (snap.pairedDevices.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "No paired hosts yet. Tap Discoverable and pair from your PC Bluetooth settings."
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                textSize = 12f
+            }
+            pairedDevicesContainer.addView(empty)
+            return
+        }
+
+        for (device in snap.pairedDevices) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (5 * dp).toInt(), 0, (5 * dp).toInt())
+            }
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            info.addView(TextView(this).apply {
+                text = device.name
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            info.addView(TextView(this).apply {
+                text = device.address
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                textSize = 11f
+                typeface = Typeface.MONOSPACE
+            })
+            val btn = Button(this).apply {
+                text = if (device.isConnected) "Disconnect" else "Connect"
+                isAllCaps = false
+                textSize = 12f
+                stateListAnimator = null
+                minimumHeight = (48 * dp).toInt()
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (device.isConnected) R.color.status_red else R.color.accent_cyan
+                    )
+                )
+                setBackgroundResource(
+                    if (device.isConnected) R.drawable.bg_danger_button else R.drawable.bg_secondary_button
+                )
+                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+                setOnClickListener {
+                    if (device.isConnected) {
+                        hidService?.disconnectCurrentDevice()
+                    } else {
+                        prefs.lastBtAddress = device.address
+                        prefs.transportMode = TransportMode.BLUETOOTH_HID
+                        hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)
+                        hidService?.connectDevice(device.address)
+                    }
+                }
+            }
+            row.addView(info)
+            row.addView(btn)
+            pairedDevicesContainer.addView(row)
         }
     }
 
@@ -266,459 +1000,6 @@ class MainActivity : Activity() {
                 Manifest.permission.CHANGE_WIFI_MULTICAST_STATE
             ) == PackageManager.PERMISSION_GRANTED
 
-    private fun setupControls() {
-        findViewById<Button>(R.id.btnGrantPermissions).setOnClickListener {
-            requestMissingPermissions()
-        }
-
-        findViewById<Button>(R.id.btnMainScanWifi).setOnClickListener {
-            hidService?.startWifiDiscovery()
-        }
-
-        if (!prefs.lastWifiIp.isNullOrBlank()) {
-            etMainWifiIp.setText(prefs.lastWifiIp)
-        }
-        etMainWifiPort.setText(prefs.lastWifiPort.toString())
-
-        findViewById<Button>(R.id.btnMainWifiConnect).setOnClickListener {
-            val ip = etMainWifiIp.text.toString().trim()
-            val port = etMainWifiPort.text.toString().trim().toIntOrNull()
-                ?: WifiXInputProtocol.DEFAULT_DATA_PORT
-            if (ip.isEmpty() || port !in 1..65535) {
-                Toast.makeText(this, "Enter a valid PC IP address and port (1-65535)", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            prefs.lastWifiIp = ip
-            prefs.lastWifiPort = port
-            prefs.lastWifiName = ip
-            prefs.transportMode = TransportMode.WIFI_XINPUT
-            highlightSelectedTransport(TransportMode.WIFI_XINPUT)
-            updateTransportHostCardVisibility(TransportMode.WIFI_XINPUT)
-            hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
-            hidService?.connectWifiManual(ip, port)
-        }
-
-        findViewById<Button>(R.id.btnDiscoverable).setOnClickListener {
-            val missingBt = missingBluetoothPermissions()
-            if (missingBt.isNotEmpty()) {
-                ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
-                return@setOnClickListener
-            }
-            val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
-            }
-            try {
-                startActivity(discoverableIntent)
-            } catch (_: SecurityException) {
-                requestMissingPermissions()
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, "Bluetooth discoverability unavailable on this device", Toast.LENGTH_SHORT).show()
-            }
-        }
-        findViewById<Button>(R.id.btnRefreshDevices).setOnClickListener {
-            hidService?.refreshEnvironmentAndRegister()
-        }
-        findViewById<Button>(R.id.btnLaunchGamepad).setOnClickListener {
-            launchGamepad()
-        }
-
-        btnMainGyroOff.setOnClickListener { selectGyroMode(GyroMode.OFF) }
-        btnMainGyroTilt.setOnClickListener { selectGyroMode(GyroMode.TILT_STEER) }
-        btnMainGyroAim.setOnClickListener { selectGyroMode(GyroMode.GYRO_AIM) }
-        highlightGyroMode(prefs.gyroMode)
-
-        val initialGyroSens = prefs.gyroSensitivityPercent
-        tvGyroSensLabel.text = "Gyro Sensitivity: $initialGyroSens%"
-        seekGyroSensitivity.progress = initialGyroSens - 50
-        seekGyroSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = (progress + 50).coerceIn(50, 200)
-                prefs.gyroSensitivityPercent = pct
-                tvGyroSensLabel.text = "Gyro Sensitivity: $pct%"
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-
-        val initialDz = prefs.deadzonePercent
-        tvDeadzoneLabel.text = "Stick Deadzone: $initialDz%"
-        seekDeadzone.progress = initialDz - 5
-        seekDeadzone.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = (progress + 5).coerceIn(5, 30)
-                prefs.deadzonePercent = pct
-                tvDeadzoneLabel.text = "Stick Deadzone: $pct%"
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-
-        switchInstantLaunch.isChecked = prefs.instantLaunchEnabled
-        switchInstantLaunch.setOnCheckedChangeListener { _, isChecked ->
-            prefs.instantLaunchEnabled = isChecked
-        }
-
-        switchFloatingSticks.isChecked = prefs.floatingSticksEnabled
-        switchFloatingSticks.setOnCheckedChangeListener { _, isChecked ->
-            prefs.floatingSticksEnabled = isChecked
-        }
-
-        switchVolumeTriggers.isChecked = prefs.volumeTriggersEnabled
-        switchVolumeTriggers.setOnCheckedChangeListener { _, isChecked ->
-            prefs.volumeTriggersEnabled = isChecked
-        }
-
-        switchRumble.isChecked = prefs.rumbleEnabled
-        switchRumble.setOnCheckedChangeListener { _, isChecked ->
-            prefs.rumbleEnabled = isChecked
-            hidService?.setRumbleEnabled(isChecked)
-        }
-
-        switchHaptics.isChecked = prefs.hapticsEnabled
-        switchHaptics.setOnCheckedChangeListener { _, isChecked ->
-            prefs.hapticsEnabled = isChecked
-        }
-    }
-
-    private fun buildTransportCards() {
-        transportContainer.removeAllViews()
-        transportCardViews.clear()
-        val dp = resources.displayMetrics.density
-
-        for (mode in TransportMode.values()) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = (8 * dp).toInt() }
-                layoutParams = lp
-                setOnClickListener {
-                    prefs.transportMode = mode
-                    highlightSelectedTransport(mode)
-                    updateTransportHostCardVisibility(mode)
-                    hidService?.setTransportMode(mode)
-                    if (mode == TransportMode.WIFI_XINPUT) {
-                        hidService?.startWifiDiscovery()
-                    }
-                    updatePermissionCardVisibility()
-                }
-            }
-            val title = TextView(this).apply {
-                text = mode.displayName
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                textSize = 14f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            }
-            val sub = TextView(this).apply {
-                text = mode.subtitle
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 12f
-            }
-            card.addView(title)
-            card.addView(sub)
-            transportContainer.addView(card)
-            transportCardViews[mode] = card
-        }
-        highlightSelectedTransport(prefs.transportMode)
-    }
-
-    private fun highlightSelectedTransport(selected: TransportMode) {
-        for ((mode, view) in transportCardViews) {
-            view.setBackgroundResource(
-                if (mode == selected) R.drawable.bg_card_selected else R.drawable.bg_card
-            )
-        }
-    }
-
-    private fun updateTransportHostCardVisibility(mode: TransportMode) {
-        val isWifi = mode == TransportMode.WIFI_XINPUT
-        cardWifiHosts.visibility = if (isWifi) View.VISIBLE else View.GONE
-        cardBluetoothHosts.visibility = if (isWifi) View.GONE else View.VISIBLE
-    }
-
-    private fun buildLayoutCards() {
-        layoutContainer.removeAllViews()
-        layoutCardViews.clear()
-        val dp = resources.displayMetrics.density
-
-        for (layout in ControlLayout.values()) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = (8 * dp).toInt() }
-                layoutParams = lp
-                setOnClickListener {
-                    prefs.controlLayout = layout
-                    highlightSelectedLayout(layout)
-                }
-            }
-            val title = TextView(this).apply {
-                text = layout.displayName
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                textSize = 14f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            }
-            val sub = TextView(this).apply {
-                text = layout.subtitle
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 12f
-            }
-            card.addView(title)
-            card.addView(sub)
-            layoutContainer.addView(card)
-            layoutCardViews[layout] = card
-        }
-        highlightSelectedLayout(prefs.controlLayout)
-    }
-
-    private fun highlightSelectedLayout(selected: ControlLayout) {
-        for ((layout, view) in layoutCardViews) {
-            view.setBackgroundResource(
-                if (layout == selected) R.drawable.bg_card_selected else R.drawable.bg_card
-            )
-        }
-    }
-
-    private fun selectGyroMode(mode: GyroMode) {
-        prefs.gyroMode = mode
-        highlightGyroMode(mode)
-    }
-
-    private fun highlightGyroMode(mode: GyroMode) {
-        btnMainGyroOff.setBackgroundResource(if (mode == GyroMode.OFF) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnMainGyroTilt.setBackgroundResource(if (mode == GyroMode.TILT_STEER) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnMainGyroAim.setBackgroundResource(if (mode == GyroMode.GYRO_AIM) R.drawable.bg_card_selected else R.drawable.bg_card)
-    }
-
-    private fun buildProfileCards() {
-        profileContainer.removeAllViews()
-        profileCardViews.clear()
-        val dp = resources.displayMetrics.density
-
-        for (profile in ControllerProfile.values()) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = (8 * dp).toInt() }
-                layoutParams = lp
-                setOnClickListener {
-                    prefs.profile = profile
-                    highlightSelectedProfile(profile)
-                    hidService?.setProfile(profile)
-                }
-            }
-            val title = TextView(this).apply {
-                text = "${profile.displayName}  •  ${profile.sdpName}"
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                textSize = 14f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            }
-            val sub = TextView(this).apply {
-                text = profile.subtitle
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 12f
-            }
-            card.addView(title)
-            card.addView(sub)
-            profileContainer.addView(card)
-            profileCardViews[profile] = card
-        }
-        highlightSelectedProfile(prefs.profile)
-    }
-
-    private fun highlightSelectedProfile(selected: ControllerProfile) {
-        for ((prof, view) in profileCardViews) {
-            view.setBackgroundResource(
-                if (prof == selected) R.drawable.bg_card_selected else R.drawable.bg_card
-            )
-        }
-    }
-
-    private fun renderSnapshot(snap: HidServiceSnapshot) {
-        val isWifi = snap.transportMode == TransportMode.WIFI_XINPUT
-        highlightSelectedTransport(snap.transportMode)
-        updateTransportHostCardVisibility(snap.transportMode)
-        highlightSelectedProfile(snap.activeProfile)
-
-        if (isWifi) {
-            val wifiColor = when (snap.wifiState) {
-                WifiConnectionState.CONNECTED -> R.color.status_green
-                WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> R.color.status_amber
-                WifiConnectionState.ERROR -> R.color.status_red
-                WifiConnectionState.IDLE -> R.color.accent_cyan
-            }
-            tvStatusTitle.setTextColor(ContextCompat.getColor(this, wifiColor))
-            tvStatusTitle.text = when (snap.wifiState) {
-                WifiConnectionState.CONNECTED ->
-                    "Connected to ${snap.connectedWifiHost?.pcName ?: "PC"} (Wi-Fi)"
-                else -> snap.wifiState.label
-            }
-            val err = snap.errorMessage?.let { " • $it" } ?: ""
-            tvStatusDetail.text = "Transport: Same-Wi-Fi XInput • ${snap.reportHz} Hz$err"
-        } else {
-            val statusColor = when (snap.state) {
-                HidConnectionState.CONNECTED -> R.color.status_green
-                HidConnectionState.CONNECTING, HidConnectionState.REGISTERING -> R.color.status_amber
-                HidConnectionState.ERROR, HidConnectionState.BT_DISABLED, HidConnectionState.UNSUPPORTED -> R.color.status_red
-                else -> R.color.accent_cyan
-            }
-            tvStatusTitle.setTextColor(ContextCompat.getColor(this, statusColor))
-            tvStatusTitle.text = when (snap.state) {
-                HidConnectionState.CONNECTED -> "Connected to ${snap.connectedDeviceName}"
-                else -> snap.state.label
-            }
-            val err = snap.errorMessage?.let { " • $it" } ?: ""
-            tvStatusDetail.text = "Profile: ${snap.activeProfile.displayName} • ${snap.reportHz} Hz$err"
-        }
-
-        renderWifiHosts(snap)
-        renderPairedBtDevices(snap)
-    }
-
-    private fun renderWifiHosts(snap: HidServiceSnapshot) {
-        val wifiColor = when (snap.wifiState) {
-            WifiConnectionState.CONNECTED -> R.color.status_green
-            WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> R.color.status_amber
-            WifiConnectionState.ERROR -> R.color.status_red
-            WifiConnectionState.IDLE -> R.color.text_secondary
-        }
-        tvMainWifiStatus.setTextColor(ContextCompat.getColor(this, wifiColor))
-        tvMainWifiStatus.text = when (snap.wifiState) {
-            WifiConnectionState.CONNECTED ->
-                "Connected to ${snap.connectedWifiHost?.pcName} (${snap.connectedWifiHost?.hostIp}) • ${snap.reportHz} Hz"
-            WifiConnectionState.ERROR ->
-                snap.errorMessage ?: snap.wifiState.label
-            else -> snap.wifiState.label
-        }
-
-        mainWifiHostsContainer.removeAllViews()
-        val dp = resources.displayMetrics.density
-        if (snap.discoveredWifiHosts.isEmpty()) {
-            mainWifiHostsContainer.addView(TextView(this).apply {
-                text = "No PC XInput Bridge discovered yet. Launch Run-DroidPad-XInput-Bridge.bat on your Windows PC and tap Scan LAN."
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 12f
-            })
-            return
-        }
-
-        for (host in snap.discoveredWifiHosts) {
-            val isConnected = snap.wifiState == WifiConnectionState.CONNECTED &&
-                snap.connectedWifiHost?.hostIp == host.hostIp &&
-                snap.connectedWifiHost.udpPort == host.udpPort
-
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
-            }
-            val info = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            info.addView(TextView(this).apply {
-                text = host.pcName
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                textSize = 14f
-            })
-            info.addView(TextView(this).apply {
-                text = "${host.hostIp}:${host.udpPort}"
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 11f
-            })
-            val btn = Button(this).apply {
-                text = if (isConnected) "Disconnect" else "Connect"
-                isAllCaps = false
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_cyan))
-                setBackgroundResource(R.drawable.bg_secondary_button)
-                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-                setOnClickListener {
-                    if (isConnected) {
-                        hidService?.disconnectWifiHost()
-                    } else {
-                        prefs.lastWifiIp = host.hostIp
-                        prefs.lastWifiPort = host.udpPort
-                        prefs.lastWifiName = host.pcName
-                        prefs.transportMode = TransportMode.WIFI_XINPUT
-                        hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
-                        hidService?.connectWifiHost(host)
-                    }
-                }
-            }
-            row.addView(info)
-            row.addView(btn)
-            mainWifiHostsContainer.addView(row)
-        }
-    }
-
-    private fun renderPairedBtDevices(snap: HidServiceSnapshot) {
-        pairedDevicesContainer.removeAllViews()
-        val dp = resources.displayMetrics.density
-        if (snap.pairedDevices.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = "No paired hosts yet. Tap Make Discoverable and pair from your laptop/PC Bluetooth menu."
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 12f
-            }
-            pairedDevicesContainer.addView(empty)
-            return
-        }
-
-        for (device in snap.pairedDevices) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
-            }
-            val info = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            info.addView(TextView(this).apply {
-                text = device.name
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                textSize = 14f
-            })
-            info.addView(TextView(this).apply {
-                text = device.address
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                textSize = 11f
-            })
-            val btn = Button(this).apply {
-                text = if (device.isConnected) "Disconnect" else "Connect"
-                isAllCaps = false
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_cyan))
-                setBackgroundResource(R.drawable.bg_secondary_button)
-                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-                setOnClickListener {
-                    if (device.isConnected) {
-                        hidService?.disconnectCurrentDevice()
-                    } else {
-                        prefs.lastBtAddress = device.address
-                        prefs.transportMode = TransportMode.BLUETOOTH_HID
-                        hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)
-                        hidService?.connectDevice(device.address)
-                    }
-                }
-            }
-            row.addView(info)
-            row.addView(btn)
-            pairedDevicesContainer.addView(row)
-        }
-    }
-
     private fun requiredBluetoothPermissions(): Array<String> {
         val list = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -729,34 +1010,58 @@ class MainActivity : Activity() {
         return list.toTypedArray()
     }
 
-    private fun requiredRuntimePermissions(): Array<String> {
-        val list = requiredBluetoothPermissions().toMutableList()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            list += Manifest.permission.POST_NOTIFICATIONS
-        }
-        return list.toTypedArray()
-    }
-
     private fun missingBluetoothPermissions(): Array<String> =
         requiredBluetoothPermissions().filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }.toTypedArray()
 
-    private fun missingPermissions(): Array<String> =
-        requiredRuntimePermissions().filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }.toTypedArray()
+    private fun isMissingNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
 
     private fun updatePermissionCardVisibility() {
         val missingBt = missingBluetoothPermissions()
         val needsBt = prefs.transportMode == TransportMode.BLUETOOTH_HID
-        cardPermissions.visibility = if (needsBt && missingBt.isNotEmpty()) View.VISIBLE else View.GONE
+        val missingNotif = isMissingNotificationPermission()
+
+        when {
+            needsBt && missingBt.isNotEmpty() -> {
+                cardPermissions.visibility = View.VISIBLE
+                tvPermissionTitle.setTextColor(ContextCompat.getColor(this, R.color.status_amber))
+                tvPermissionTitle.text = "Bluetooth Permissions Required"
+                tvPermissionDesc.text =
+                    "Grant Bluetooth Connect, Advertise, and Scan permissions to act as a Bluetooth HID gamepad — or switch to Same-Wi-Fi Xbox above."
+                btnGrantPermissions.text = "Grant Permissions"
+                btnDismissPermissions.visibility = View.GONE
+            }
+            missingNotif && !notificationPromptDismissed -> {
+                cardPermissions.visibility = View.VISIBLE
+                tvPermissionTitle.setTextColor(ContextCompat.getColor(this, R.color.accent_cyan))
+                tvPermissionTitle.text = "Background Controller Notification"
+                tvPermissionDesc.text =
+                    "Allow notifications so you can see live connection status and disconnect directly from the shade."
+                btnGrantPermissions.text = "Allow Notifications"
+                btnDismissPermissions.visibility = View.VISIBLE
+            }
+            else -> {
+                cardPermissions.visibility = View.GONE
+            }
+        }
     }
 
     private fun requestMissingPermissions() {
-        val missing = missingPermissions()
-        if (missing.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, missing, REQ_PERMISSIONS)
+        val list = mutableListOf<String>()
+        if (prefs.transportMode == TransportMode.BLUETOOTH_HID) {
+            list += missingBluetoothPermissions()
+        }
+        if (isMissingNotificationPermission()) {
+            list += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (list.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, list.distinct().toTypedArray(), REQ_PERMISSIONS)
         }
     }
 }

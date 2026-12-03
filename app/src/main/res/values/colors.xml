@@ -1,13 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_obsidian">#07090F</color>
-    <color name="bg_card">#101521</color>
-    <color name="bg_card_elevated">#161E2E</color>
-    <color name="border_subtle">#243049</color>
+    <color name="bg_obsidian">#05070B</color>
+    <color name="bg_chassis">#0B0F17</color>
+    <color name="bg_card">#101622</color>
+    <color name="bg_card_elevated">#172031</color>
+    <color name="border_subtle">#1F293B</color>
+    <color name="border_highlight">#334155</color>
     <color name="accent_cyan">#00E5FF</color>
-    <color name="text_primary">#E6EDF7</color>
-    <color name="text_secondary">#8B9BB4</color>
+    <color name="accent_emerald">#10B981</color>
     <color name="status_green">#10B981</color>
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_secondary">#94A3B8</color>
     <color name="status_amber">#F59E0B</color>
     <color name="status_red">#EF4444</color>
+
+    <!-- Tactile specular highlights & hardware ripple tints -->
+    <color name="specular_subtle">#1AFFFFFF</color>
+    <color name="specular_elevated">#2BFFFFFF</color>
+    <color name="specular_cyan">#4D00E5FF</color>
+    <color name="specular_cta">#66FFFFFF</color>
+    <color name="specular_red">#33EF4444</color>
+    <color name="bg_chip_active_fill">#1800E5FF</color>
+    <color name="bg_danger_fill">#1CEF4444</color>
+    <color name="ripple_cyan">#3300E5FF</color>
+    <color name="ripple_light">#1AF1F5F9</color>
+    <color name="ripple_red">#33EF4444</color>
+    <color name="ripple_dark">#3305070B</color>
 </resources>

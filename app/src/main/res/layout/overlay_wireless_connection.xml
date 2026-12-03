@@ -3,10 +3,10 @@
     android:id="@+id/overlayRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#CC05070C"
+    android:background="#CC05070B"
     android:clickable="true"
     android:focusable="true"
-    android:padding="16dp">
+    android:padding="14dp">
 
     <ScrollView
         android:layout_width="match_parent"
@@ -19,7 +19,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:background="@drawable/bg_card"
+            android:background="@drawable/bg_hero_card"
             android:clickable="true"
             android:focusable="true"
             android:orientation="vertical"
@@ -35,6 +35,7 @@
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:text="@string/overlay_title"
                     android:textColor="@color/text_primary"
@@ -42,66 +43,94 @@
                     android:textStyle="bold" />
 
                 <Button
-                    android:id="@+id/btnOverlayFullSettings"
+                    android:id="@+id/btnOverlayTestHaptics"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
-                    android:layout_marginEnd="8dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_secondary_button"
                     android:paddingHorizontal="12dp"
+                    android:stateListAnimator="@null"
+                    android:text="@string/overlay_test_haptics"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnOverlayFullSettings"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_secondary_button"
+                    android:paddingHorizontal="12dp"
+                    android:stateListAnimator="@null"
                     android:text="@string/overlay_full_settings"
                     android:textAllCaps="false"
                     android:textColor="@color/accent_cyan"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnOverlayClose"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
-                    android:background="@drawable/bg_secondary_button"
+                    android:layout_height="48dp"
+                    android:background="@drawable/bg_chip_idle"
                     android:paddingHorizontal="14dp"
+                    android:stateListAnimator="@null"
                     android:text="@string/overlay_close"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Transport Mode Switcher -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/label_transport_mode"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+            <!-- Prominent Disconnect Active Host Pill -->
+            <Button
+                android:id="@+id/btnOverlayDisconnect"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_danger_button"
+                android:stateListAnimator="@null"
+                android:text="@string/overlay_disconnect_host"
+                android:textAllCaps="false"
+                android:textColor="@color/status_red"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
+            <!-- 2-Segment Transport Mode Switcher -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnModeBluetooth"
-                    android:layout_width="0dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_card_selected"
-                    android:text="@string/mode_bluetooth_hid"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp">
 
                 <Button
                     android:id="@+id/btnModeWifi"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="3dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card"
+                    android:background="@drawable/bg_chip_idle"
+                    android:stateListAnimator="@null"
                     android:text="@string/mode_wifi_xinput"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnModeBluetooth"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="3dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_segment_active"
+                    android:stateListAnimator="@null"
+                    android:text="@string/mode_bluetooth_hid"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp"
@@ -113,7 +142,7 @@
                 android:id="@+id/sectionWifiOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="12dp"
@@ -129,6 +158,7 @@
                         android:id="@+id/tvOverlayWifiStatus"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
                         android:text="@string/wifi_status_ready"
                         android:textColor="@color/accent_cyan"
@@ -138,13 +168,15 @@
                     <Button
                         android:id="@+id/btnScanWifi"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="48dp"
                         android:background="@drawable/bg_secondary_button"
-                        android:paddingHorizontal="12dp"
+                        android:paddingHorizontal="14dp"
+                        android:stateListAnimator="@null"
                         android:text="@string/btn_scan_lan"
                         android:textAllCaps="false"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp" />
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -164,14 +196,15 @@
                     <EditText
                         android:id="@+id/etManualIp"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="48dp"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_card"
+                        android:background="@drawable/bg_segment_track"
+                        android:fontFamily="monospace"
                         android:hint="@string/hint_manual_ip"
                         android:importantForAutofill="no"
                         android:inputType="text"
-                        android:paddingHorizontal="10dp"
+                        android:paddingHorizontal="12dp"
                         android:singleLine="true"
                         android:textColor="@color/text_primary"
                         android:textColorHint="@color/text_secondary"
@@ -179,10 +212,11 @@
 
                     <EditText
                         android:id="@+id/etManualPort"
-                        android:layout_width="76dp"
-                        android:layout_height="40dp"
+                        android:layout_width="82dp"
+                        android:layout_height="48dp"
                         android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_card"
+                        android:background="@drawable/bg_segment_track"
+                        android:fontFamily="monospace"
                         android:hint="@string/hint_manual_port"
                         android:importantForAutofill="no"
                         android:inputType="number"
@@ -196,9 +230,10 @@
                     <Button
                         android:id="@+id/btnConnectManualIp"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="48dp"
                         android:background="@drawable/bg_secondary_button"
-                        android:paddingHorizontal="12dp"
+                        android:paddingHorizontal="14dp"
+                        android:stateListAnimator="@null"
                         android:text="@string/btn_connect"
                         android:textAllCaps="false"
                         android:textColor="@color/accent_cyan"
@@ -212,7 +247,7 @@
                 android:id="@+id/sectionBluetoothOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="12dp">
@@ -227,6 +262,7 @@
                         android:id="@+id/tvOverlayBtStatus"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
                         android:text="@string/bt_status_ready"
                         android:textColor="@color/accent_cyan"
@@ -236,13 +272,15 @@
                     <Button
                         android:id="@+id/btnOverlayDiscoverable"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="48dp"
                         android:background="@drawable/bg_secondary_button"
-                        android:paddingHorizontal="12dp"
+                        android:paddingHorizontal="14dp"
+                        android:stateListAnimator="@null"
                         android:text="@string/btn_make_discoverable"
                         android:textAllCaps="false"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp" />
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -251,9 +289,89 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:orientation="vertical" />
+
+                <!-- Identity Profile Row (Hidden in Wi-Fi mode) -->
+                <LinearLayout
+                    android:id="@+id/sectionOverlayProfile"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_identity_profile"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnOverlayProfileXbox"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginEnd="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_active"
+                            android:stateListAnimator="@null"
+                            android:text="Xbox"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnOverlayProfilePs"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_idle"
+                            android:stateListAnimator="@null"
+                            android:text="PS"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnOverlayProfileSwitch"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_idle"
+                            android:stateListAnimator="@null"
+                            android:text="Switch"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnOverlayProfileArcade"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_idle"
+                            android:stateListAnimator="@null"
+                            android:text="Arcade"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Quick Ergonomics: Layout & Gyro -->
+            <!-- Quick Ergonomics: Layout & Gyro (Always Visible) -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -272,38 +390,44 @@
                 <Button
                     android:id="@+id/btnLayoutPro"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="48dp"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card_selected"
+                    android:background="@drawable/bg_chip_active"
+                    android:stateListAnimator="@null"
                     android:text="@string/layout_pro"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnLayoutRacing"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginHorizontal="4dp"
+                    android:layout_height="48dp"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card"
+                    android:background="@drawable/bg_chip_idle"
+                    android:stateListAnimator="@null"
                     android:text="@string/layout_racing"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnLayoutArcade"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="48dp"
                     android:layout_marginStart="4dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card"
+                    android:background="@drawable/bg_chip_idle"
+                    android:stateListAnimator="@null"
                     android:text="@string/layout_arcade"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
@@ -315,50 +439,58 @@
                 <Button
                     android:id="@+id/btnGyroOff"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="3dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card_selected"
+                    android:background="@drawable/bg_chip_active"
+                    android:stateListAnimator="@null"
                     android:text="@string/gyro_off"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnGyroTilt"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginHorizontal="4dp"
+                    android:layout_height="48dp"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card"
+                    android:background="@drawable/bg_chip_idle"
+                    android:stateListAnimator="@null"
                     android:text="@string/gyro_tilt"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnGyroAim"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginHorizontal="4dp"
+                    android:layout_height="48dp"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card"
+                    android:background="@drawable/bg_chip_idle"
+                    android:stateListAnimator="@null"
                     android:text="@string/gyro_aim"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnOverlayRecenterGyro"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="48dp"
                     android:layout_marginStart="4dp"
                     android:background="@drawable/bg_secondary_button"
                     android:paddingHorizontal="12dp"
+                    android:stateListAnimator="@null"
                     android:text="@string/btn_recenter_gyro"
                     android:textAllCaps="false"
                     android:textColor="@color/accent_cyan"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

@@ -17,6 +17,7 @@ import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
 import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
 import com.ismeetpandey.droidpad.hid.ControlLayout
+import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
@@ -28,6 +29,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
 
     var onLayoutChanged: ((ControlLayout) -> Unit)? = null
+    var onProfileChanged: ((ControllerProfile) -> Unit)? = null
     var onGyroModeChanged: ((GyroMode) -> Unit)? = null
     var onRecenterGyro: (() -> Unit)? = null
     var onDiscoverableRequested: (() -> Unit)? = null
@@ -37,10 +39,15 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     private var hidService: HidGamepadService? = null
     private var prefs: PrefsStore? = null
 
+    private var lastRenderedWifiSignature: String? = null
+    private var lastRenderedBtSignature: String? = null
+
+    private val btnOverlayDisconnect: Button
     private val btnModeBluetooth: Button
     private val btnModeWifi: Button
     private val sectionWifiOverlay: LinearLayout
     private val sectionBluetoothOverlay: LinearLayout
+    private val sectionOverlayProfile: LinearLayout
     private val tvOverlayWifiStatus: TextView
     private val btnScanWifi: Button
     private val overlayWifiHostsContainer: LinearLayout
@@ -50,6 +57,11 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     private val tvOverlayBtStatus: TextView
     private val btnOverlayDiscoverable: Button
     private val overlayBtDevicesContainer: LinearLayout
+
+    private val btnOverlayProfileXbox: Button
+    private val btnOverlayProfilePs: Button
+    private val btnOverlayProfileSwitch: Button
+    private val btnOverlayProfileArcade: Button
 
     private val btnLayoutPro: Button
     private val btnLayoutRacing: Button
@@ -63,10 +75,12 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     init {
         LayoutInflater.from(context).inflate(R.layout.overlay_wireless_connection, this, true)
 
+        btnOverlayDisconnect = findViewById(R.id.btnOverlayDisconnect)
         btnModeBluetooth = findViewById(R.id.btnModeBluetooth)
         btnModeWifi = findViewById(R.id.btnModeWifi)
         sectionWifiOverlay = findViewById(R.id.sectionWifiOverlay)
         sectionBluetoothOverlay = findViewById(R.id.sectionBluetoothOverlay)
+        sectionOverlayProfile = findViewById(R.id.sectionOverlayProfile)
         tvOverlayWifiStatus = findViewById(R.id.tvOverlayWifiStatus)
         btnScanWifi = findViewById(R.id.btnScanWifi)
         overlayWifiHostsContainer = findViewById(R.id.overlayWifiHostsContainer)
@@ -76,6 +90,11 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         tvOverlayBtStatus = findViewById(R.id.tvOverlayBtStatus)
         btnOverlayDiscoverable = findViewById(R.id.btnOverlayDiscoverable)
         overlayBtDevicesContainer = findViewById(R.id.overlayBtDevicesContainer)
+
+        btnOverlayProfileXbox = findViewById(R.id.btnOverlayProfileXbox)
+        btnOverlayProfilePs = findViewById(R.id.btnOverlayProfilePs)
+        btnOverlayProfileSwitch = findViewById(R.id.btnOverlayProfileSwitch)
+        btnOverlayProfileArcade = findViewById(R.id.btnOverlayProfileArcade)
 
         btnLayoutPro = findViewById(R.id.btnLayoutPro)
         btnLayoutRacing = findViewById(R.id.btnLayoutRacing)
@@ -88,9 +107,21 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
         findViewById<View>(R.id.overlayRoot).setOnClickListener { close() }
         findViewById<Button>(R.id.btnOverlayClose).setOnClickListener { close() }
+        findViewById<Button>(R.id.btnOverlayTestHaptics).setOnClickListener {
+            hidService?.testHapticAndRumble()
+        }
         findViewById<Button>(R.id.btnOverlayFullSettings).setOnClickListener {
             close()
             onFullSettingsRequested?.invoke()
+        }
+
+        btnOverlayDisconnect.setOnClickListener {
+            val activeMode = hidService?.getSnapshot()?.transportMode ?: prefs?.transportMode
+            if (activeMode == TransportMode.WIFI_XINPUT) {
+                hidService?.disconnectWifiHost()
+            } else {
+                hidService?.disconnectCurrentDevice()
+            }
         }
 
         btnModeBluetooth.setOnClickListener {
@@ -131,6 +162,11 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
             onDiscoverableRequested?.invoke()
         }
 
+        btnOverlayProfileXbox.setOnClickListener { selectProfile(ControllerProfile.UNIVERSAL_XBOX) }
+        btnOverlayProfilePs.setOnClickListener { selectProfile(ControllerProfile.PLAYSTATION_STYLE) }
+        btnOverlayProfileSwitch.setOnClickListener { selectProfile(ControllerProfile.SWITCH_STYLE) }
+        btnOverlayProfileArcade.setOnClickListener { selectProfile(ControllerProfile.MOBILE_ARCADE) }
+
         btnLayoutPro.setOnClickListener { selectLayout(ControlLayout.PRO_STANDARD) }
         btnLayoutRacing.setOnClickListener { selectLayout(ControlLayout.RACING_WHEEL) }
         btnLayoutArcade.setOnClickListener { selectLayout(ControlLayout.ARCADE_FIGHTER) }
@@ -148,11 +184,15 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
             onCloseRequested = onClose
         }
         syncFromPrefs()
-        service?.let { render(it.getSnapshot()) }
+        if (visibility == View.VISIBLE) {
+            service?.let { render(it.getSnapshot()) }
+        }
     }
 
     fun open() {
         syncFromPrefs()
+        lastRenderedWifiSignature = null
+        lastRenderedBtSignature = null
         visibility = View.VISIBLE
         val activeMode = prefs?.transportMode ?: TransportMode.BLUETOOTH_HID
         updateTransportVisibility(activeMode)
@@ -172,35 +212,60 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     fun syncFromPrefs() {
         val store = prefs ?: return
         updateTransportVisibility(store.transportMode)
+        highlightProfile(store.profile)
         highlightLayout(store.controlLayout)
         highlightGyro(store.gyroMode)
-        if (etManualIp.text.isNullOrBlank() && !store.lastWifiIp.isNullOrBlank()) {
-            etManualIp.setText(store.lastWifiIp)
+        if (!etManualIp.hasFocus()) {
+            etManualIp.setText(store.lastWifiIp ?: "")
         }
-        if (etManualPort.text.isNullOrBlank()) {
+        if (!etManualPort.hasFocus()) {
             etManualPort.setText(store.lastWifiPort.toString())
         }
     }
 
     fun render(snap: HidServiceSnapshot) {
+        if (visibility != View.VISIBLE) return
+
         updateTransportVisibility(snap.transportMode)
+        highlightProfile(snap.activeProfile)
         prefs?.let {
             highlightLayout(it.controlLayout)
             highlightGyro(it.gyroMode)
         }
 
+        val isWifi = snap.transportMode == TransportMode.WIFI_XINPUT
+        val isConnectedOrConnecting = if (isWifi) {
+            snap.wifiState == WifiConnectionState.CONNECTED ||
+                snap.wifiState == WifiConnectionState.CONNECTING
+        } else {
+            snap.state == HidConnectionState.CONNECTED ||
+                snap.state == HidConnectionState.CONNECTING
+        }
+        if (isConnectedOrConnecting) {
+            val hostLabel = if (isWifi) {
+                snap.connectedWifiHost?.pcName ?: snap.connectedWifiHost?.hostIp ?: "Wi-Fi Host"
+            } else {
+                snap.connectedDeviceName ?: "Bluetooth Host"
+            }
+            btnOverlayDisconnect.text = "Disconnect Active Host ($hostLabel)"
+            btnOverlayDisconnect.visibility = View.VISIBLE
+        } else {
+            btnOverlayDisconnect.visibility = View.GONE
+        }
+
         // Wi-Fi status & discovered hosts
         val wifiStatusColor = when (snap.wifiState) {
-            WifiConnectionState.CONNECTED -> R.color.status_green
+            WifiConnectionState.CONNECTED -> R.color.accent_emerald
             WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> R.color.status_amber
             WifiConnectionState.ERROR -> R.color.status_red
             WifiConnectionState.IDLE -> R.color.accent_cyan
         }
         tvOverlayWifiStatus.setTextColor(ContextCompat.getColor(context, wifiStatusColor))
         val connectedWifi = snap.connectedWifiHost
+        val rateText = if (snap.reportHz > 0) "${snap.reportHz} Hz" else "Standby"
         tvOverlayWifiStatus.text = when (snap.wifiState) {
             WifiConnectionState.CONNECTED ->
-                "Connected to ${connectedWifi?.pcName ?: "PC"} (${connectedWifi?.hostIp}) • ${snap.reportHz} Hz"
+                "Connected: ${connectedWifi?.pcName ?: "PC"} (${connectedWifi?.hostIp}) • $rateText"
             WifiConnectionState.ERROR ->
                 snap.errorMessage ?: snap.wifiState.label
             else -> snap.wifiState.label
@@ -211,6 +276,19 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     }
 
     private fun renderWifiHosts(snap: HidServiceSnapshot) {
+        val signature = if (snap.discoveredWifiHosts.isEmpty()) {
+            "EMPTY"
+        } else {
+            snap.discoveredWifiHosts.joinToString(";") { host ->
+                val isConnected = snap.wifiState == WifiConnectionState.CONNECTED &&
+                    snap.connectedWifiHost?.hostIp == host.hostIp &&
+                    snap.connectedWifiHost.udpPort == host.udpPort
+                "${host.pcName}|${host.hostIp}|${host.udpPort}|$isConnected"
+            }
+        }
+        if (signature == lastRenderedWifiSignature) return
+        lastRenderedWifiSignature = signature
+
         overlayWifiHostsContainer.removeAllViews()
         val dp = resources.displayMetrics.density
 
@@ -246,13 +324,23 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 text = "${host.hostIp}:${host.udpPort}"
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 textSize = 11f
+                typeface = android.graphics.Typeface.MONOSPACE
             })
             val btn = Button(context).apply {
                 text = if (isConnected) "Disconnect" else "Connect"
                 isAllCaps = false
                 textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.accent_cyan))
-                setBackgroundResource(R.drawable.bg_secondary_button)
+                stateListAnimator = null
+                minimumHeight = (48 * dp).toInt()
+                setTextColor(
+                    ContextCompat.getColor(
+                        context,
+                        if (isConnected) R.color.status_red else R.color.accent_cyan
+                    )
+                )
+                setBackgroundResource(
+                    if (isConnected) R.drawable.bg_danger_button else R.drawable.bg_secondary_button
+                )
                 setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
                 setOnClickListener {
                     if (isConnected) {
@@ -277,23 +365,32 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
     private fun renderBtSection(snap: HidServiceSnapshot) {
         val btColor = when (snap.state) {
-            HidConnectionState.CONNECTED -> R.color.status_green
+            HidConnectionState.CONNECTED -> R.color.accent_emerald
             HidConnectionState.CONNECTING, HidConnectionState.REGISTERING -> R.color.status_amber
             HidConnectionState.ERROR, HidConnectionState.BT_DISABLED, HidConnectionState.UNSUPPORTED -> R.color.status_red
             else -> R.color.accent_cyan
         }
         tvOverlayBtStatus.setTextColor(ContextCompat.getColor(context, btColor))
+        val rateText = if (snap.reportHz > 0) "${snap.reportHz} Hz" else "Standby"
         tvOverlayBtStatus.text = when (snap.state) {
-            HidConnectionState.CONNECTED -> "Connected to ${snap.connectedDeviceName} • ${snap.reportHz} Hz"
+            HidConnectionState.CONNECTED -> "Connected: ${snap.connectedDeviceName} • $rateText"
             HidConnectionState.ERROR -> snap.errorMessage ?: snap.state.label
             else -> "${snap.state.label} • ${snap.activeProfile.displayName}"
         }
+
+        val signature = if (snap.pairedDevices.isEmpty()) {
+            "EMPTY"
+        } else {
+            snap.pairedDevices.joinToString(";") { "${it.name}|${it.address}|${it.isConnected}" }
+        }
+        if (signature == lastRenderedBtSignature) return
+        lastRenderedBtSignature = signature
 
         overlayBtDevicesContainer.removeAllViews()
         val dp = resources.displayMetrics.density
         if (snap.pairedDevices.isEmpty()) {
             overlayBtDevicesContainer.addView(TextView(context).apply {
-                text = "No paired Bluetooth hosts. Tap Make Discoverable and pair from your PC Bluetooth settings."
+                text = "No paired Bluetooth hosts. Tap Discoverable and pair from your PC Bluetooth settings."
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 textSize = 12f
             })
@@ -319,13 +416,23 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 text = device.address
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 textSize = 11f
+                typeface = android.graphics.Typeface.MONOSPACE
             })
             val btn = Button(context).apply {
                 text = if (device.isConnected) "Disconnect" else "Connect"
                 isAllCaps = false
                 textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.accent_cyan))
-                setBackgroundResource(R.drawable.bg_secondary_button)
+                stateListAnimator = null
+                minimumHeight = (48 * dp).toInt()
+                setTextColor(
+                    ContextCompat.getColor(
+                        context,
+                        if (device.isConnected) R.color.status_red else R.color.accent_cyan
+                    )
+                )
+                setBackgroundResource(
+                    if (device.isConnected) R.drawable.bg_danger_button else R.drawable.bg_secondary_button
+                )
                 setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
                 setOnClickListener {
                     if (device.isConnected) {
@@ -348,10 +455,25 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
     private fun updateTransportVisibility(mode: TransportMode) {
         val isWifi = mode == TransportMode.WIFI_XINPUT
-        btnModeBluetooth.setBackgroundResource(if (!isWifi) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnModeWifi.setBackgroundResource(if (isWifi) R.drawable.bg_card_selected else R.drawable.bg_card)
+        applySegmentState(btnModeWifi, isWifi)
+        applySegmentState(btnModeBluetooth, !isWifi)
         sectionWifiOverlay.visibility = if (isWifi) View.VISIBLE else View.GONE
         sectionBluetoothOverlay.visibility = if (isWifi) View.GONE else View.VISIBLE
+        sectionOverlayProfile.visibility = if (isWifi) View.GONE else View.VISIBLE
+    }
+
+    private fun selectProfile(profile: ControllerProfile) {
+        prefs?.profile = profile
+        highlightProfile(profile)
+        hidService?.setProfile(profile)
+        onProfileChanged?.invoke(profile)
+    }
+
+    private fun highlightProfile(profile: ControllerProfile) {
+        applyChipState(btnOverlayProfileXbox, profile == ControllerProfile.UNIVERSAL_XBOX)
+        applyChipState(btnOverlayProfilePs, profile == ControllerProfile.PLAYSTATION_STYLE)
+        applyChipState(btnOverlayProfileSwitch, profile == ControllerProfile.SWITCH_STYLE)
+        applyChipState(btnOverlayProfileArcade, profile == ControllerProfile.MOBILE_ARCADE)
     }
 
     private fun selectLayout(layout: ControlLayout) {
@@ -361,9 +483,9 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     }
 
     private fun highlightLayout(layout: ControlLayout) {
-        btnLayoutPro.setBackgroundResource(if (layout == ControlLayout.PRO_STANDARD) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnLayoutRacing.setBackgroundResource(if (layout == ControlLayout.RACING_WHEEL) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnLayoutArcade.setBackgroundResource(if (layout == ControlLayout.ARCADE_FIGHTER) R.drawable.bg_card_selected else R.drawable.bg_card)
+        applyChipState(btnLayoutPro, layout == ControlLayout.PRO_STANDARD)
+        applyChipState(btnLayoutRacing, layout == ControlLayout.RACING_WHEEL)
+        applyChipState(btnLayoutArcade, layout == ControlLayout.ARCADE_FIGHTER)
     }
 
     private fun selectGyro(mode: GyroMode) {
@@ -373,10 +495,30 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     }
 
     private fun highlightGyro(mode: GyroMode) {
-        btnGyroOff.setBackgroundResource(if (mode == GyroMode.OFF) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnGyroTilt.setBackgroundResource(if (mode == GyroMode.TILT_STEER) R.drawable.bg_card_selected else R.drawable.bg_card)
-        btnGyroAim.setBackgroundResource(if (mode == GyroMode.GYRO_AIM) R.drawable.bg_card_selected else R.drawable.bg_card)
+        applyChipState(btnGyroOff, mode == GyroMode.OFF)
+        applyChipState(btnGyroTilt, mode == GyroMode.TILT_STEER)
+        applyChipState(btnGyroAim, mode == GyroMode.GYRO_AIM)
         btnOverlayRecenterGyro.isEnabled = mode != GyroMode.OFF
         btnOverlayRecenterGyro.alpha = if (mode != GyroMode.OFF) 1.0f else 0.45f
+    }
+
+    private fun applySegmentState(button: Button, active: Boolean) {
+        button.setBackgroundResource(if (active) R.drawable.bg_segment_active else R.drawable.bg_chip_idle)
+        button.setTextColor(
+            ContextCompat.getColor(
+                context,
+                if (active) R.color.text_primary else R.color.text_secondary
+            )
+        )
+    }
+
+    private fun applyChipState(button: Button, active: Boolean) {
+        button.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip_idle)
+        button.setTextColor(
+            ContextCompat.getColor(
+                context,
+                if (active) R.color.text_primary else R.color.text_secondary
+            )
+        )
     }
 }

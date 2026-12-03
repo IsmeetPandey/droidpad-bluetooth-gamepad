@@ -4,8 +4,10 @@
         <item name="android:windowBackground">@color/bg_obsidian</item>
         <item name="android:colorBackground">@color/bg_obsidian</item>
         <item name="android:statusBarColor">@color/bg_obsidian</item>
-        <item name="android:navigationBarColor">@color/bg_obsidian</item>
+        <item name="android:navigationBarColor">@color/bg_chassis</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:colorControlActivated">@color/accent_cyan</item>
+        <item name="android:colorAccent">@color/accent_cyan</item>
     </style>
 </resources>
