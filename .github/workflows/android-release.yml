@@ -26,13 +26,11 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Accept Android SDK licenses & install SDK 34
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK_MGR="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDK_MGR}" --licenses >/dev/null 2>&1 || true
+          "${SDK_MGR}" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Decode release keystore (when configured)
         env:
@@ -119,6 +117,9 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download built APKs
         uses: actions/download-artifact@v4
         with:
@@ -134,24 +135,34 @@ jobs:
       - name: Prepare versioned release assets
         run: |
           mkdir -p release-assets
-          if [ -f "artifacts/apks/release/app-release.apk" ]; then
-            cp "artifacts/apks/release/app-release.apk" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release.apk"
-          elif [ -f "artifacts/apks/release/app-release-unsigned.apk" ]; then
-            cp "artifacts/apks/release/app-release-unsigned.apk" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release-unsigned.apk"
+          SIGNED_APK=$(find artifacts/apks -name 'app-release.apk' -print -quit)
+          if [ -n "${SIGNED_APK}" ] && [ -f "${SIGNED_APK}" ]; then
+            cp "${SIGNED_APK}" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release.apk"
+          elif [ -f "release/DroidPad-HID-${GITHUB_REF_NAME}-release.apk" ]; then
+            cp "release/DroidPad-HID-${GITHUB_REF_NAME}-release.apk" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release.apk"
           else
-            echo "No release APK found in artifacts/apks/" >&2
-            exit 1
+            UNSIGNED_APK=$(find artifacts/apks -name 'app-release-unsigned.apk' -print -quit)
+            if [ -n "${UNSIGNED_APK}" ] && [ -f "${UNSIGNED_APK}" ]; then
+              cp "${UNSIGNED_APK}" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release-unsigned.apk"
+            else
+              echo "No release APK found in artifacts/apks/ or release/" >&2
+              exit 1
+            fi
           fi
-          if [ -f "artifacts/exe/DroidPad-XInput-Bridge-win64.exe" ]; then
-            cp "artifacts/exe/DroidPad-XInput-Bridge-win64.exe" "release-assets/DroidPad-XInput-Bridge-win64.exe"
+          BRIDGE_EXE=$(find artifacts/exe -name 'DroidPad-XInput-Bridge-win64.exe' -print -quit)
+          if [ -n "${BRIDGE_EXE}" ] && [ -f "${BRIDGE_EXE}" ]; then
+            cp "${BRIDGE_EXE}" "release-assets/DroidPad-XInput-Bridge-win64.exe"
           else
             echo "No DroidPad-XInput-Bridge-win64.exe found in artifacts/exe/" >&2
             exit 1
           fi
+          if [ -f "pc-receiver/Run-DroidPad-XInput-Bridge.bat" ]; then
+            cp "pc-receiver/Run-DroidPad-XInput-Bridge.bat" "release-assets/Run-DroidPad-XInput-Bridge.bat"
+          fi
 
-      - name: Create GitHub Release & attach assets
+      - name: Attach assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             release-assets/*
-          generate_release_notes: true
+          generate_release_notes: false
