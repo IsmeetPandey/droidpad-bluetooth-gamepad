@@ -1,5 +1,8 @@
 package com.ismeetpandey.droidpad.wifi
 
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
 import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
@@ -19,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
  * zero-allocation 20B send buffer, 250 ms keepalive) and 6-byte `DR` rumble/ack packets.
  */
 class WifiXInputTransport(
+    context: Context,
     private val onRumbleReceived: (RumbleFeedback) -> Unit,
     private val onPacketSent: () -> Unit,
     private val onError: (String) -> Unit
@@ -28,6 +32,10 @@ class WifiXInputTransport(
         private const val MIN_INPUT_INTERVAL_NS = 8_333_333L // ~120 Hz
         private const val RX_TIMEOUT_MS = 1000
     }
+
+    private val appContext = context.applicationContext
+    private val wifiLockGuard = Any()
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private val txLock = Any()
     private val pendingLock = Any()
@@ -78,6 +86,7 @@ class WifiXInputTransport(
         currentSessionActive = sessionActive
         socket = sock
         active.set(true)
+        acquireWifiLock()
 
         val exec = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "DroidPad-WifiTx").apply { isDaemon = true }
@@ -202,6 +211,42 @@ class WifiXInputTransport(
         socket = null
         rxThread?.interrupt()
         rxThread = null
+        releaseWifiLock()
+    }
+
+    private fun acquireWifiLock() {
+        synchronized(wifiLockGuard) {
+            val existing = wifiLock
+            if (existing?.isHeld == true) return
+            runCatching {
+                val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                val lock = wm.createWifiLock(mode, "DroidPad:WifiXInput").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                wifiLock = lock
+            }
+        }
+    }
+
+    private fun releaseWifiLock() {
+        synchronized(wifiLockGuard) {
+            val lock = wifiLock
+            wifiLock = null
+            if (lock != null) {
+                runCatching {
+                    if (lock.isHeld) {
+                        lock.release()
+                    }
+                }
+            }
+        }
     }
 
     private fun flushPendingInput() {

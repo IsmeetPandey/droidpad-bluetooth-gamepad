@@ -37,6 +37,7 @@ import com.ismeetpandey.droidpad.hid.HidReportEncoder
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
+import com.ismeetpandey.droidpad.ui.PrefsStore
 import com.ismeetpandey.droidpad.wifi.RumbleController
 import com.ismeetpandey.droidpad.wifi.WifiConnectionState
 import com.ismeetpandey.droidpad.wifi.WifiDiscoveryManager
@@ -45,6 +46,9 @@ import com.ismeetpandey.droidpad.wifi.WifiXInputTransport
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -62,8 +66,11 @@ class HidGamepadService : Service() {
         private const val CHANNEL_ID = "droidpad_hid_channel"
         private const val NOTIFICATION_ID = 1001
         private const val MAIN_ACTIVITY_CLASS = "com.ismeetpandey.droidpad.MainActivity"
+        private const val GAMEPAD_ACTIVITY_CLASS = "com.ismeetpandey.droidpad.GamepadActivity"
         private const val HZ_SAMPLE_INTERVAL_MS = 1000L
         private const val PROBE_WINDOW_MS = 4000L
+        private const val WIFI_TIMEOUT_MS = 8000L
+        private const val REREGISTER_TIMEOUT_MS = 1800L
     }
 
     inner class LocalBinder : Binder() {
@@ -72,14 +79,16 @@ class HidGamepadService : Service() {
 
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val btExecutor = Executors.newSingleThreadExecutor()
+    private val btExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "DroidPad-BtHid").apply { isDaemon = true }
+    }
     private val listeners = CopyOnWriteArraySet<(HidServiceSnapshot) -> Unit>()
 
     private val stateLock = Any()
     private val reportLock = Any()
     private val lastReportLock = Any()
 
-    private val stateMachine = HidStateMachine()
+    private var stateMachine = HidStateMachine()
     private val wifiStateMachine = WifiXInputStateMachine()
     private val reportCounter = AtomicInteger(0)
 
@@ -113,7 +122,15 @@ class HidGamepadService : Service() {
     private var desiredProfile: ControllerProfile = ControllerProfile.UNIVERSAL_XBOX
     private var registeredProfile: ControllerProfile? = null
     private var pendingReconnectAddress: String? = null
+    private var pendingAutoBtAddress: String? = null
+    private var pendingReregisterTimeoutFuture: ScheduledFuture<*>? = null
     private var isReceiverRegistered = false
+
+    @Volatile
+    private var controllerUiVisible = false
+
+    @Volatile
+    private var hasBoundClients = false
 
     @Volatile
     private var isForegroundStarted = false
@@ -142,7 +159,7 @@ class HidGamepadService : Service() {
             var wifiTimedOut: Boolean
             synchronized(stateLock) {
                 val prevWifiState = wifiStateMachine.state
-                val nextWifiState = wifiStateMachine.onTimeoutCheck(nowMs, timeoutMs = 3500L)
+                val nextWifiState = wifiStateMachine.onTimeoutCheck(nowMs, timeoutMs = WIFI_TIMEOUT_MS)
                 val pruned = wifiStateMachine.pruneStaleHosts(nowMs, staleMs = 10_000L)
                 wifiTimedOut = nextWifiState == WifiConnectionState.ERROR &&
                     prevWifiState != WifiConnectionState.ERROR
@@ -208,8 +225,10 @@ class HidGamepadService : Service() {
                     isAppRegistered = false
                     isRegistering = false
                     pendingReregister = false
+                    cancelPendingReregisterTimeoutLocked()
                     registeredProfile = null
                     pendingReconnectAddress = null
+                    pendingAutoBtAddress = null
                     resetLastReportBuffer()
                     stateMachine.onAppUnregistered()
                 }
@@ -234,6 +253,7 @@ class HidGamepadService : Service() {
 
                 if (!registered && pendingReregister) {
                     pendingReregister = false
+                    cancelPendingReregisterTimeoutLocked()
                     registeredProfile = null
                     activeDevice = null
                     resetLastReportBuffer()
@@ -244,6 +264,7 @@ class HidGamepadService : Service() {
                         isAdapterEnabledSafely(adapter) &&
                         hasRequiredBluetoothPermissions()
                     if (!envValid) {
+                        cancelPendingReregisterTimeoutLocked()
                         stateMachine.evaluateEnvironment(
                             btSupported = adapter != null,
                             btEnabled = isAdapterEnabledSafely(adapter),
@@ -252,17 +273,21 @@ class HidGamepadService : Service() {
                     } else if (pendingReregister) {
                         proxyForMismatch = hidProxy
                         shouldUnregisterForMismatch = true
+                        schedulePendingReregisterTimeoutLocked()
                     } else if (registeredProfile != null && registeredProfile != desiredProfile) {
                         pendingReregister = true
                         activeDevice = null
                         resetLastReportBuffer()
                         proxyForMismatch = hidProxy
                         shouldUnregisterForMismatch = true
+                        schedulePendingReregisterTimeoutLocked()
                     } else {
+                        cancelPendingReregisterTimeoutLocked()
                         stateMachine.onAppRegistered(true)
                         if (pluggedDevice != null) {
                             activeDevice = pluggedDevice
                             pendingReconnectAddress = null
+                            pendingAutoBtAddress = null
                             stateMachine.onDeviceConnectionChanged(
                                 pluggedDevice.safeName(),
                                 pluggedDevice.address,
@@ -271,12 +296,20 @@ class HidGamepadService : Service() {
                         } else if (pendingReconnectAddress != null) {
                             reconnectAddr = pendingReconnectAddress
                             pendingReconnectAddress = null
+                            pendingAutoBtAddress = null
+                        } else if (pendingAutoBtAddress != null) {
+                            if (transportMode == TransportMode.BLUETOOTH_HID) {
+                                reconnectAddr = pendingAutoBtAddress
+                            }
+                            pendingAutoBtAddress = null
                         }
                     }
                 } else {
+                    cancelPendingReregisterTimeoutLocked()
                     activeDevice = null
                     registeredProfile = null
                     pendingReconnectAddress = null
+                    pendingAutoBtAddress = null
                     resetLastReportBuffer()
                     val adapter = bluetoothAdapter
                     val envValid = adapter != null &&
@@ -304,8 +337,10 @@ class HidGamepadService : Service() {
                 }
                 if (!unregisterStarted) {
                     synchronized(stateLock) {
+                        cancelPendingReregisterTimeoutLocked()
                         pendingReregister = false
                         isAppRegistered = false
+                        isRegistering = false
                         registeredProfile = null
                     }
                     registerHidProfileOnBtExecutor()
@@ -495,6 +530,13 @@ class HidGamepadService : Service() {
     override fun onCreate() {
         super.onCreate()
         isDestroyed = false
+        val prefs = PrefsStore(this)
+        synchronized(stateLock) {
+            transportMode = prefs.transportMode
+            desiredProfile = prefs.profile
+            rumbleEnabled = prefs.rumbleEnabled
+            stateMachine = HidStateMachine(desiredProfile)
+        }
         rumbleController = RumbleController(this)
         wifiDiscovery = WifiDiscoveryManager(
             context = this,
@@ -524,6 +566,7 @@ class HidGamepadService : Service() {
             }
         )
         wifiTransport = WifiXInputTransport(
+            context = this,
             onRumbleReceived = { rumble ->
                 if (!isDestroyed) {
                     var transitioned: Boolean
@@ -601,13 +644,58 @@ class HidGamepadService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_DISCONNECT) {
-            disconnectCurrentDevice()
+            synchronized(stateLock) {
+                pendingAutoBtAddress = null
+            }
+            stopWifiDiscovery()
             disconnectWifiHost()
+            if (!hasBoundClients) {
+                runOnBtExecutor {
+                    disconnectCurrentDeviceOnBtExecutor()
+                    mainHandler.post {
+                        if (!isDestroyed && !hasBoundClients && !hasActiveTransportConnection()) {
+                            stopForegroundAndSelf()
+                        }
+                    }
+                }
+            } else {
+                disconnectCurrentDevice()
+            }
         }
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder {
+        hasBoundClients = true
+        return binder
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        hasBoundClients = false
+        return false
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        synchronized(stateLock) {
+            pendingAutoBtAddress = null
+            cancelPendingReregisterTimeoutLocked()
+        }
+        mainHandler.removeCallbacks(boundedProbeStopRunnable)
+        if (::wifiDiscovery.isInitialized) {
+            wifiDiscovery.stop()
+        }
+        if (::wifiTransport.isInitialized) {
+            wifiTransport.disconnect(sendBye = true)
+        }
+        if (::rumbleController.isInitialized) {
+            rumbleController.stop()
+        }
+        if (hasBluetoothConnectPermission()) {
+            disconnectCurrentDeviceOnBtExecutor()
+        }
+        stopForegroundAndSelf()
+        super.onTaskRemoved(rootIntent)
+    }
 
     override fun onDestroy() {
         isDestroyed = true
@@ -634,8 +722,10 @@ class HidGamepadService : Service() {
             isAppRegistered = false
             isRegistering = false
             pendingReregister = false
+            cancelPendingReregisterTimeoutLocked()
             registeredProfile = null
             pendingReconnectAddress = null
+            pendingAutoBtAddress = null
             resetLastReportBuffer()
         }
         if (proxyToClose != null) {
@@ -646,11 +736,7 @@ class HidGamepadService : Service() {
                     // Guard against permission revocation during teardown.
                 }
             }
-            try {
-                bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, proxyToClose)
-            } catch (_: SecurityException) {
-                // Guard against permission revocation during teardown.
-            }
+            closeProxyQuietly(bluetoothAdapter, proxyToClose)
         }
         btExecutor.shutdownNow()
         listeners.clear()
@@ -688,34 +774,55 @@ class HidGamepadService : Service() {
         )
     }
 
+    fun setControllerUiVisible(visible: Boolean) {
+        if (controllerUiVisible == visible) return
+        controllerUiVisible = visible
+        updateNotification()
+    }
+
+    fun hasActiveTransportConnection(): Boolean = synchronized(stateLock) {
+        val btActive = stateMachine.state == HidConnectionState.CONNECTED ||
+            stateMachine.state == HidConnectionState.CONNECTING
+        val wifiActive = wifiStateMachine.state == WifiConnectionState.CONNECTED ||
+            wifiStateMachine.state == WifiConnectionState.CONNECTING
+        btActive || wifiActive
+    }
+
+    fun stopForegroundNotificationIfIdle() {
+        if (isDestroyed) return
+        if (!hasActiveTransportConnection()) {
+            stopForegroundAndSelf()
+        }
+    }
+
+    fun testHapticAndRumble() {
+        if (isDestroyed || !::rumbleController.isInitialized) return
+        rumbleController.applyRumble(
+            RumbleFeedback(largeMotor = 220, smallMotor = 180, seq = 0),
+            enabled = true
+        )
+    }
+
     fun setTransportMode(mode: TransportMode) {
         if (isDestroyed) return
         val previousMode = synchronized(stateLock) {
             val prev = transportMode
             if (prev == mode) return
+            pendingAutoBtAddress = null
             prev
         }
-        // Send neutral on the outgoing transport before switching.
+        // Cleanly tear down the outgoing transport before activating the incoming one.
         if (previousMode == TransportMode.WIFI_XINPUT) {
-            val canSendWifi = synchronized(stateLock) { wifiStateMachine.canSendReports() }
-            if (canSendWifi && ::wifiTransport.isInitialized) {
-                wifiTransport.sendNeutral()
-            }
+            disconnectWifiOnIo()
             if (::rumbleController.isInitialized) {
                 rumbleController.stop()
-            }
-            if (::wifiDiscovery.isInitialized) {
-                mainHandler.removeCallbacks(boundedProbeStopRunnable)
-                wifiDiscovery.stop()
-                synchronized(stateLock) {
-                    wifiStateMachine.onDiscoveryStopped()
-                }
             }
         } else {
             synchronized(reportLock) {
                 System.arraycopy(emptyReportBytes, 0, txBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
                 dispatchTxBufferLocked()
             }
+            disconnectCurrentDevice()
         }
         synchronized(stateLock) {
             transportMode = mode
@@ -724,6 +831,23 @@ class HidGamepadService : Service() {
         currentHz = 0
         notifyListeners()
         updateNotification()
+    }
+
+    private fun disconnectWifiOnIo() {
+        mainHandler.removeCallbacks(boundedProbeStopRunnable)
+        if (::wifiDiscovery.isInitialized) {
+            wifiDiscovery.stop()
+        }
+        if (::wifiTransport.isInitialized) {
+            wifiTransport.disconnect(sendBye = true)
+        }
+        if (::rumbleController.isInitialized) {
+            rumbleController.stop()
+        }
+        synchronized(stateLock) {
+            lastRumble = RumbleFeedback(0, 0, 0)
+            wifiStateMachine.onDisconnectRequested()
+        }
     }
 
     fun startWifiDiscovery() {
@@ -845,15 +969,9 @@ class HidGamepadService : Service() {
         lastWifiName: String?
     ) {
         if (isDestroyed) return
-        val mode: TransportMode
-        val btReady: Boolean
-        val wifiCanSend: Boolean
-        synchronized(stateLock) {
-            mode = transportMode
-            btReady = stateMachine.state == HidConnectionState.READY
-            wifiCanSend = wifiStateMachine.canSendReports()
-        }
+        val mode = synchronized(stateLock) { transportMode }
         if (mode == TransportMode.WIFI_XINPUT) {
+            val wifiCanSend = synchronized(stateLock) { wifiStateMachine.canSendReports() }
             if (!wifiCanSend) {
                 if (!lastWifiIp.isNullOrBlank()) {
                     val host = DiscoveredHost(
@@ -867,7 +985,26 @@ class HidGamepadService : Service() {
                 }
             }
         } else {
-            if (btReady && !lastBtAddress.isNullOrBlank() && findBondedDevice(lastBtAddress) != null) {
+            if (lastBtAddress.isNullOrBlank() || findBondedDevice(lastBtAddress) == null) return
+            var connectNow = false
+            synchronized(stateLock) {
+                if (transportMode == TransportMode.BLUETOOTH_HID &&
+                    stateMachine.state != HidConnectionState.CONNECTED &&
+                    stateMachine.state != HidConnectionState.CONNECTING
+                ) {
+                    when (stateMachine.state) {
+                        HidConnectionState.READY -> {
+                            pendingAutoBtAddress = null
+                            connectNow = true
+                        }
+                        HidConnectionState.REGISTERING -> {
+                            pendingAutoBtAddress = lastBtAddress
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            if (connectNow) {
                 connectDevice(lastBtAddress)
             }
         }
@@ -885,22 +1022,28 @@ class HidGamepadService : Service() {
         }
 
         val evaluated: HidConnectionState
+        var proxyToClose: BluetoothHidDevice? = null
         synchronized(stateLock) {
             evaluated = stateMachine.evaluateEnvironment(supported, enabled, hasPerm)
             if (evaluated == HidConnectionState.UNSUPPORTED ||
                 evaluated == HidConnectionState.PERMISSION_REQUIRED ||
                 evaluated == HidConnectionState.BT_DISABLED
             ) {
+                proxyToClose = hidProxy
+                hidProxy = null
+                isProxyRequestInFlight = false
                 activeDevice = null
                 isAppRegistered = false
                 isRegistering = false
                 pendingReregister = false
+                cancelPendingReregisterTimeoutLocked()
                 registeredProfile = null
                 pendingReconnectAddress = null
-                isProxyRequestInFlight = false
+                pendingAutoBtAddress = null
                 resetLastReportBuffer()
             }
         }
+        closeProxyQuietly(adapter, proxyToClose)
 
         notifyListeners()
         updateNotification()
@@ -977,6 +1120,7 @@ class HidGamepadService : Service() {
                     }
                     isAppRegistered -> {
                         pendingReregister = true
+                        schedulePendingReregisterTimeoutLocked()
                         deviceToDisconnect = activeDevice
                         activeDevice = null
                         resetLastReportBuffer()
@@ -1017,6 +1161,7 @@ class HidGamepadService : Service() {
                 }
                 if (!unregisterStarted) {
                     synchronized(stateLock) {
+                        cancelPendingReregisterTimeoutLocked()
                         pendingReregister = false
                         isAppRegistered = false
                         isRegistering = false
@@ -1068,6 +1213,7 @@ class HidGamepadService : Service() {
         val wasPreviouslyConnected: Boolean
 
         synchronized(stateLock) {
+            pendingAutoBtAddress = null
             val currentState = stateMachine.state
             val currentAddr = activeDevice?.address ?: stateMachine.connectedDeviceAddress
             if ((currentState == HidConnectionState.CONNECTED || currentState == HidConnectionState.CONNECTING) &&
@@ -1155,6 +1301,9 @@ class HidGamepadService : Service() {
 
     fun disconnectCurrentDevice() {
         if (isDestroyed) return
+        synchronized(stateLock) {
+            pendingAutoBtAddress = null
+        }
         runOnBtExecutor { disconnectCurrentDeviceOnBtExecutor() }
     }
 
@@ -1167,6 +1316,7 @@ class HidGamepadService : Service() {
         val shouldResetState: Boolean
 
         synchronized(stateLock) {
+            pendingAutoBtAddress = null
             proxy = hidProxy
             val connectingAddr = if (stateMachine.state == HidConnectionState.CONNECTING) {
                 stateMachine.connectedDeviceAddress
@@ -1457,6 +1607,49 @@ class HidGamepadService : Service() {
         }
     }
 
+    private fun schedulePendingReregisterTimeoutLocked() {
+        pendingReregisterTimeoutFuture?.cancel(false)
+        pendingReregisterTimeoutFuture = try {
+            btExecutor.schedule({
+                if (isDestroyed) return@schedule
+                val shouldRegister: Boolean
+                synchronized(stateLock) {
+                    pendingReregisterTimeoutFuture = null
+                    if (pendingReregister) {
+                        pendingReregister = false
+                        isAppRegistered = false
+                        isRegistering = false
+                        registeredProfile = null
+                        shouldRegister = true
+                    } else {
+                        shouldRegister = false
+                    }
+                }
+                if (shouldRegister) {
+                    registerHidProfileOnBtExecutor()
+                }
+            }, REREGISTER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    private fun cancelPendingReregisterTimeoutLocked() {
+        pendingReregisterTimeoutFuture?.cancel(false)
+        pendingReregisterTimeoutFuture = null
+    }
+
+    private fun closeProxyQuietly(adapter: BluetoothAdapter?, proxy: BluetoothHidDevice?) {
+        if (adapter == null || proxy == null) return
+        try {
+            adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, proxy)
+        } catch (_: SecurityException) {
+            // Permission revoked before proxy close; ignore safely.
+        } catch (_: RuntimeException) {
+            // Binder / adapter state error; ignore safely.
+        }
+    }
+
     private fun createNotificationChannel() {
         val mgr = getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
@@ -1470,8 +1663,27 @@ class HidGamepadService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: Intent().setClassName(this, MAIN_ACTIVITY_CLASS)
+        val routeToGamepad = synchronized(stateLock) {
+            controllerUiVisible ||
+                stateMachine.state == HidConnectionState.CONNECTED ||
+                stateMachine.state == HidConnectionState.CONNECTING ||
+                wifiStateMachine.state == WifiConnectionState.CONNECTED ||
+                wifiStateMachine.state == WifiConnectionState.CONNECTING
+        }
+        val launchIntent = if (routeToGamepad) {
+            Intent().setClassName(this, GAMEPAD_ACTIVITY_CLASS).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+        } else {
+            (packageManager.getLaunchIntentForPackage(packageName)
+                ?: Intent().setClassName(this, MAIN_ACTIVITY_CLASS)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+        }
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -1513,6 +1725,16 @@ class HidGamepadService : Service() {
         if (isDestroyed || !isForegroundStarted) return
         val mgr = getSystemService(NotificationManager::class.java) ?: return
         runCatching { mgr.notify(NOTIFICATION_ID, buildNotification()) }
+    }
+
+    private fun stopForegroundAndSelf() {
+        if (isForegroundStarted) {
+            runCatching {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+            isForegroundStarted = false
+        }
+        stopSelf()
     }
 
     private fun startForegroundSafely(notification: Notification): Boolean {

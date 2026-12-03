@@ -52,8 +52,20 @@ class PrefsStore(context: Context) {
         set(value) = prefs.edit().putBoolean("rumble_enabled", value).apply()
 
     var instantLaunchEnabled: Boolean
-        get() = prefs.getBoolean("instant_launch", true)
+        get() = prefs.getBoolean("instant_launch", false)
         set(value) = prefs.edit().putBoolean("instant_launch", value).apply()
+
+    var gyroInvertY: Boolean
+        get() = prefs.getBoolean("gyro_invert_y", false)
+        set(value) = prefs.edit().putBoolean("gyro_invert_y", value).apply()
+
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean("keep_screen_on", true)
+        set(value) = prefs.edit().putBoolean("keep_screen_on", value).apply()
+
+    var orientationLocked: Boolean
+        get() = prefs.getBoolean("orientation_locked", false)
+        set(value) = prefs.edit().putBoolean("orientation_locked", value).apply()
 
     var lastBtAddress: String?
         get() = prefs.getString("last_bt_addr", null)

@@ -248,4 +248,35 @@ class HidStateMachineTest {
         assertEquals(HidConnectionState.BT_DISABLED, sm.onError("Proxy error"))
         assertNull(sm.errorMessage)
     }
+
+    @Test
+    fun btDisabledThenEnabled_recoversThroughRegisteringToReadyPreservingInitialProfile() {
+        val sm = HidStateMachine(ControllerProfile.PLAYSTATION_STYLE)
+        assertEquals(ControllerProfile.PLAYSTATION_STYLE, sm.activeProfile)
+
+        sm.evaluateEnvironment(btSupported = true, btEnabled = true, hasPermissions = true)
+        assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
+        assertEquals(
+            HidConnectionState.CONNECTED,
+            sm.onDeviceConnectionChanged("LivingRoom-PC", "AA:BB:CC:DD:EE:99", connected = true)
+        )
+        assertTrue(sm.canSendReports())
+
+        // BT toggled off while connected -> must drop connection and enter BT_DISABLED
+        assertEquals(
+            HidConnectionState.BT_DISABLED,
+            sm.evaluateEnvironment(btSupported = true, btEnabled = false, hasPermissions = true)
+        )
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+        assertFalse(sm.canSendReports())
+
+        // BT toggled back on -> must re-enter REGISTERING and accept fresh SDP registration
+        assertEquals(
+            HidConnectionState.REGISTERING,
+            sm.evaluateEnvironment(btSupported = true, btEnabled = true, hasPermissions = true)
+        )
+        assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
+        assertEquals(ControllerProfile.PLAYSTATION_STYLE, sm.activeProfile)
+    }
 }

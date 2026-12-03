@@ -65,6 +65,34 @@ class GyroMathTest {
     }
 
     @Test
+    fun computeGyroAim_invertY_negatesVerticalAxisOnly() {
+        val (nx, ny) = GyroMath.computeGyroAim(
+            gyroXRadPerSec = 1.75f,
+            gyroYRadPerSec = -1.75f,
+            displayRotation = 0,
+            sensitivity = 1.0f,
+            invertY = false
+        )
+        val (ix, iy) = GyroMath.computeGyroAim(
+            gyroXRadPerSec = 1.75f,
+            gyroYRadPerSec = -1.75f,
+            displayRotation = 0,
+            sensitivity = 1.0f,
+            invertY = true
+        )
+        assertEquals(0.5f, nx, 1e-4f)
+        assertEquals(-0.5f, ny, 1e-4f)
+        assertEquals(nx, ix, 1e-4f)
+        assertEquals(-ny, iy, 1e-4f)
+
+        // With display rotation 90 deg, Y axis still inverts cleanly
+        val (rx, ry) = GyroMath.computeGyroAim(1.75f, 0.875f, displayRotation = 1, sensitivity = 1.0f, invertY = false)
+        val (irx, iry) = GyroMath.computeGyroAim(1.75f, 0.875f, displayRotation = 1, sensitivity = 1.0f, invertY = true)
+        assertEquals(rx, irx, 1e-4f)
+        assertEquals(-ry, iry, 1e-4f)
+    }
+
+    @Test
     fun mergeStickAxis_clampsSumAndGuardsNan() {
         assertEquals(0.8f, GyroMath.mergeStickAxis(0.5f, 0.3f), 1e-5f)
         assertEquals(1.0f, GyroMath.mergeStickAxis(0.8f, 0.6f), 1e-5f)

@@ -102,4 +102,28 @@ class WifiXInputStateMachineTest {
         assertNull(sm.connectedHost)
         assertFalse(sm.canSendReports())
     }
+
+    @Test
+    fun backgroundMinimizeTimeoutWindow_holdsConnectionAt5sAndTimesOutPast8s() {
+        val sm = WifiXInputStateMachine()
+        val host = DiscoveredHost("GAMING-PC", "192.168.1.20", 41892)
+
+        sm.onConnectRequested(host, nowMs = 10_000L)
+        sm.onAckReceived(nowMs = 10_050L)
+        assertEquals(WifiConnectionState.CONNECTED, sm.state)
+
+        // 5000ms minimize/doze burst stays CONNECTED under 8000ms timeout
+        assertEquals(WifiConnectionState.CONNECTED, sm.onTimeoutCheck(nowMs = 15_050L, timeoutMs = 8000L))
+        assertTrue(sm.canSendReports())
+        assertEquals(host, sm.connectedHost)
+
+        // Keepalive ack refreshes activity window
+        assertEquals(WifiConnectionState.CONNECTED, sm.onAckReceived(nowMs = 15_100L))
+        assertEquals(WifiConnectionState.CONNECTED, sm.onTimeoutCheck(nowMs = 22_500L, timeoutMs = 8000L))
+
+        // Exceeding 8000ms without ack times out cleanly
+        assertEquals(WifiConnectionState.ERROR, sm.onTimeoutCheck(nowMs = 23_200L, timeoutMs = 8000L))
+        assertNull(sm.connectedHost)
+        assertFalse(sm.canSendReports())
+    }
 }

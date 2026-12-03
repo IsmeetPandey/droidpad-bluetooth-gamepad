@@ -187,6 +187,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && isTaskRoot) {
+            hidService?.stopForegroundNotificationIfIdle()
+        }
         hidService?.removeListener(snapshotListener)
         if (isBound) {
             unbindService(serviceConnection)

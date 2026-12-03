@@ -91,6 +91,8 @@ class GamepadCanvasView @JvmOverloads constructor(
     private val pointerBits = IntArray(MAX_POINTERS) { -1 }
     private val pointerDownX = FloatArray(MAX_POINTERS)
     private val pointerDownY = FloatArray(MAX_POINTERS)
+    private val pointerLastX = FloatArray(MAX_POINTERS)
+    private val pointerLastY = FloatArray(MAX_POINTERS)
     private val pointerMovedBeyondSlop = BooleanArray(MAX_POINTERS)
 
     // Hit-test scratch outputs (zero allocations)
@@ -323,7 +325,21 @@ class GamepadCanvasView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
+        resetAllInputsAndNotify()
         buildGeometryForLayout(w, h)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) {
+            resetAllInputsAndNotify()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        clearAllPointers()
+        resetTouchInputs()
+        super.onDetachedFromWindow()
     }
 
     private fun buildGeometryForLayout(w: Int, h: Int) {
@@ -340,10 +356,14 @@ class GamepadCanvasView @JvmOverloads constructor(
         val trigMarginX = wf * 0.04f
         val trigW = unit * 2.15f
 
-        val hudSpanLeft = max(wf * 0.20f, trigMarginX + trigW + unit * 0.22f)
-        val hudSpanRight = min(wf * 0.80f, wf - trigMarginX - trigW - unit * 0.22f)
+        val leftShoulderRight = trigMarginX + trigW
+        val rightShoulderLeft = wf - trigMarginX - trigW
+        val hudSpanLeft = max(wf * 0.20f, leftShoulderRight + unit * 0.22f)
+        val hudSpanRight = min(wf * 0.80f, rightShoulderLeft - unit * 0.22f)
         val hudGap = unit * 0.16f
-        val hudAvail = (hudSpanRight - hudSpanLeft - hudGap * 2f).coerceAtLeast(unit * 5.4f)
+        val maxHudTotalWidth = (rightShoulderLeft - leftShoulderRight - unit * 0.4f).coerceAtLeast(unit * 3f)
+        val hudTotalWidth = min((hudSpanRight - hudSpanLeft).coerceAtLeast(unit * 3f), maxHudTotalWidth)
+        val hudAvail = (hudTotalWidth - hudGap * 2f).coerceAtLeast(unit * 2.4f)
         val connW = hudAvail * 0.49f
         val gyroW = hudAvail * 0.30f
         val settingsW = hudAvail - connW - gyroW
@@ -427,18 +447,17 @@ class GamepadCanvasView @JvmOverloads constructor(
         addRectButton(GamepadButtons.BIT_R1, wf - trigMarginX - trigW, bumpY, wf - trigMarginX, bumpY + bumpH, { it.r1Label }, { it.accentColorHex })
 
         // Extended floating stick quadrants
-        leftStickZoneRect.set(
-            unit * 0.25f,
-            bumpY + bumpH + unit * 0.20f,
-            dpadCenterX - dpadRadius * 0.92f,
-            hf - unit * 0.25f
-        )
-        rightStickZoneRect.set(
-            dpadCenterX + dpadRadius * 1.05f,
-            hf * 0.38f,
-            faceCenterX - faceOffset - faceBtnR * 0.55f,
-            hf - unit * 0.25f
-        )
+        val leftZoneLeft = unit * 0.25f
+        val leftZoneTop = bumpY + bumpH + unit * 0.20f
+        val leftZoneRight = max(leftZoneLeft + unit, dpadCenterX - dpadRadius * 0.92f)
+        val leftZoneBottom = max(leftZoneTop + unit, hf - unit * 0.25f)
+        leftStickZoneRect.set(leftZoneLeft, leftZoneTop, leftZoneRight, leftZoneBottom)
+
+        val rightZoneLeft = dpadCenterX + dpadRadius * 1.05f
+        val rightZoneTop = hf * 0.38f
+        val rightZoneRight = max(rightZoneLeft + unit, faceCenterX - faceOffset - faceBtnR * 0.55f)
+        val rightZoneBottom = max(rightZoneTop + unit, hf - unit * 0.25f)
+        rightStickZoneRect.set(rightZoneLeft, rightZoneTop, rightZoneRight, rightZoneBottom)
 
         // Face buttons diamond
         addRoundButton(GamepadButtons.BIT_SOUTH, faceCenterX, faceCenterY + faceOffset, faceBtnR, { it.southLabel }, { it.accentColorHex })
@@ -923,6 +942,8 @@ class GamepadCanvasView @JvmOverloads constructor(
                         pointerBits[slot] = hitBit
                         pointerDownX[slot] = x
                         pointerDownY[slot] = y
+                        pointerLastX[slot] = x
+                        pointerLastY[slot] = y
                         pointerMovedBeyondSlop[slot] = false
 
                         if (hitZone == ZONE_BUTTON || hitZone == ZONE_ANALOG_LEFT || hitZone == ZONE_ANALOG_RIGHT) {
@@ -949,6 +970,8 @@ class GamepadCanvasView @JvmOverloads constructor(
                     val x = event.getX(p)
                     val y = event.getY(p)
                     if (!x.isFinite() || !y.isFinite()) continue
+                    pointerLastX[slot] = x
+                    pointerLastY[slot] = y
                     if (!pointerMovedBeyondSlop[slot]) {
                         val dx = abs(x - pointerDownX[slot])
                         val dy = abs(y - pointerDownY[slot])
@@ -956,7 +979,7 @@ class GamepadCanvasView @JvmOverloads constructor(
                             pointerMovedBeyondSlop[slot] = true
                         }
                     }
-                    updatePointerState(slot, x, y, isDown = false)
+                    handlePointerMove(slot)
                 }
             }
 
@@ -1152,7 +1175,30 @@ class GamepadCanvasView @JvmOverloads constructor(
         return (1.0f - (deltaDown / dragSpan) * 0.95f).coerceIn(0.05f, 1.0f)
     }
 
+    private fun handlePointerMove(slot: Int) {
+        updatePointerState(slot, pointerLastX[slot], pointerLastY[slot], isDown = false)
+    }
+
     private fun recomputeFromActivePointers(event: MotionEvent, skipPointerId: Int) {
+        for (p in 0 until event.pointerCount) {
+            val pid = event.getPointerId(p)
+            if (pid == skipPointerId) continue
+            val slot = findPointerSlot(pid)
+            if (slot < 0) continue
+            val x = event.getX(p)
+            val y = event.getY(p)
+            if (!x.isFinite() || !y.isFinite()) continue
+            pointerLastX[slot] = x
+            pointerLastY[slot] = y
+            if (!pointerMovedBeyondSlop[slot]) {
+                val dx = abs(x - pointerDownX[slot])
+                val dy = abs(y - pointerDownY[slot])
+                if (dx > touchSlopPx || dy > touchSlopPx) {
+                    pointerMovedBeyondSlop[slot] = true
+                }
+            }
+        }
+
         var hasLeft = false
         var hasRight = false
         var hasActiveDpad = false
@@ -1161,18 +1207,33 @@ class GamepadCanvasView @JvmOverloads constructor(
         var hasRightTrig = false
         var newMask = 0
 
-        for (p in 0 until event.pointerCount) {
-            val pid = event.getPointerId(p)
-            if (pid == skipPointerId) continue
-            val slot = findPointerSlot(pid)
-            if (slot < 0) continue
+        for (slot in 0 until MAX_POINTERS) {
+            if (pointerIds[slot] == -1) continue
             when (pointerZones[slot]) {
-                ZONE_LEFT_STICK -> hasLeft = true
-                ZONE_RIGHT_STICK -> hasRight = true
-                ZONE_DPAD -> hasActiveDpad = true
-                ZONE_STEERING_WHEEL -> hasWheel = true
-                ZONE_ANALOG_LEFT -> hasLeftTrig = true
-                ZONE_ANALOG_RIGHT -> hasRightTrig = true
+                ZONE_LEFT_STICK -> {
+                    hasLeft = true
+                    handlePointerMove(slot)
+                }
+                ZONE_RIGHT_STICK -> {
+                    hasRight = true
+                    handlePointerMove(slot)
+                }
+                ZONE_DPAD -> {
+                    hasActiveDpad = true
+                    handlePointerMove(slot)
+                }
+                ZONE_STEERING_WHEEL -> {
+                    hasWheel = true
+                    handlePointerMove(slot)
+                }
+                ZONE_ANALOG_LEFT -> {
+                    hasLeftTrig = true
+                    handlePointerMove(slot)
+                }
+                ZONE_ANALOG_RIGHT -> {
+                    hasRightTrig = true
+                    handlePointerMove(slot)
+                }
                 ZONE_BUTTON -> {
                     val bit = pointerBits[slot]
                     if (bit >= 0) newMask = newMask or (1 shl bit)
@@ -1310,6 +1371,8 @@ class GamepadCanvasView @JvmOverloads constructor(
         pointerBits[slot] = -1
         pointerDownX[slot] = 0f
         pointerDownY[slot] = 0f
+        pointerLastX[slot] = 0f
+        pointerLastY[slot] = 0f
         pointerMovedBeyondSlop[slot] = false
     }
 

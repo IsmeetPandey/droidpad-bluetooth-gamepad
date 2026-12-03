@@ -47,6 +47,8 @@ class GamepadActivity : Activity(), SensorEventListener {
     private var hidService: HidGamepadService? = null
     private var isBound = false
     private var isSensorRegistered = false
+    private var isControllerUiStarted = false
+    private var isOpeningSettings = false
 
     private var hasTiltBaseline = false
     private var tiltBaselineRollRad = 0f
@@ -72,6 +74,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 svc.setTransportMode(prefs.transportMode)
                 svc.setProfile(prefs.profile)
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
+                svc.setControllerUiVisible(isControllerUiStarted)
                 svc.addListener(snapshotListener)
                 connectionOverlay.bind(svc, prefs) {
                     onConnectionOverlayClosed()
@@ -96,8 +99,10 @@ class GamepadActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs = PrefsStore(this)
+        if (prefs.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         val root = FrameLayout(this)
@@ -181,8 +186,20 @@ class GamepadActivity : Activity(), SensorEventListener {
         startHidForegroundServiceIfPermitted()
     }
 
+    override fun onStart() {
+        super.onStart()
+        isControllerUiStarted = true
+        hidService?.setControllerUiVisible(true)
+    }
+
     override fun onResume() {
         super.onResume()
+        isOpeningSettings = false
+        if (prefs.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         enableImmersiveMode()
         canvasView.setProfile(prefs.profile)
         canvasView.setLayout(prefs.controlLayout)
@@ -215,9 +232,22 @@ class GamepadActivity : Activity(), SensorEventListener {
         hidService?.sendEmptyReport()
     }
 
+    override fun onStop() {
+        isControllerUiStarted = false
+        hidService?.setControllerUiVisible(false)
+        if (!isOpeningSettings && !isChangingConfigurations) {
+            hidService?.stopForegroundNotificationIfIdle()
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
         unregisterGyroSensor()
         hidService?.sendEmptyReport()
+        hidService?.setControllerUiVisible(false)
+        if (isFinishing) {
+            hidService?.stopForegroundNotificationIfIdle()
+        }
         hidService?.removeListener(snapshotListener)
         if (isBound) {
             unbindService(serviceConnection)
@@ -314,7 +344,8 @@ class GamepadActivity : Activity(), SensorEventListener {
                     gyroXRadPerSec = event.values[1],
                     gyroYRadPerSec = -event.values[0],
                     displayRotation = rotation,
-                    sensitivity = prefs.gyroSensitivityFraction()
+                    sensitivity = prefs.gyroSensitivityFraction(),
+                    invertY = prefs.gyroInvertY
                 )
                 gyroLeftX = 0f
                 gyroRightX = ax
@@ -372,6 +403,7 @@ class GamepadActivity : Activity(), SensorEventListener {
     }
 
     private fun openFullSettings() {
+        isOpeningSettings = true
         clearExternalInputs()
         canvasView.resetAllInputsAndNotify()
         startActivity(

@@ -69,7 +69,8 @@ object GyroMath {
         gyroXRadPerSec: Float,
         gyroYRadPerSec: Float,
         displayRotation: Int,
-        sensitivity: Float = 1.0f
+        sensitivity: Float = 1.0f,
+        invertY: Boolean = false
     ): Pair<Float, Float> {
         if (!gyroXRadPerSec.isFinite() || !gyroYRadPerSec.isFinite() || !sensitivity.isFinite()) {
             return 0f to 0f
@@ -78,8 +79,9 @@ object GyroMath {
         val sens = sensitivity.coerceIn(0.25f, 3.0f)
         val refRadPerSec = 3.5f
         val outX = ((rx / refRadPerSec) * sens).coerceIn(-1f, 1f)
-        val outY = ((ry / refRadPerSec) * sens).coerceIn(-1f, 1f)
-        return (if (outX.isFinite()) outX else 0f) to (if (outY.isFinite()) outY else 0f)
+        val sy = ((ry / refRadPerSec) * sens).coerceIn(-1f, 1f)
+        val finalY = if (invertY) -sy else sy
+        return (if (outX.isFinite()) outX else 0f) to (if (finalY.isFinite()) finalY else 0f)
     }
 
     /**
