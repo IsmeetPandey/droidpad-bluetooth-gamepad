@@ -83,6 +83,14 @@ class PrefsStore(context: Context) {
         get() = prefs.getString("last_wifi_name", null)
         set(value) = prefs.edit().putString("last_wifi_name", value).apply()
 
+    var spoofControllerNameEnabled: Boolean
+        get() = prefs.getBoolean("spoof_bt_name", true)
+        set(value) = prefs.edit().putBoolean("spoof_bt_name", value).apply()
+
+    var savedOriginalBtName: String?
+        get() = prefs.getString("saved_orig_bt_name", null)
+        set(value) = prefs.edit().putString("saved_orig_bt_name", value).apply()
+
     fun deadzoneFraction(): Float = deadzonePercent / 100f
     fun gyroSensitivityFraction(): Float = gyroSensitivityPercent / 100f
 }

@@ -8,6 +8,7 @@ enum class ControllerProfile(
     val id: String,
     val displayName: String,
     val subtitle: String,
+    val btDeviceName: String,
     val sdpName: String,
     val sdpDescription: String,
     val sdpProvider: String,
@@ -29,9 +30,10 @@ enum class ControllerProfile(
         id = "UNIVERSAL_XBOX",
         displayName = "Universal Xbox",
         subtitle = "PC, Steam & Cloud Gaming (A/B/X/Y)",
-        sdpName = "DroidPad Xbox Wireless",
-        sdpDescription = "Wireless Gamepad",
-        sdpProvider = "DroidPad",
+        btDeviceName = "Xbox Wireless Controller",
+        sdpName = "Xbox Wireless Controller",
+        sdpDescription = "Bluetooth Wireless Gamepad",
+        sdpProvider = "Microsoft",
         accentColorHex = 0xFF107C10.toInt(),
         secondaryColorHex = 0xFF00E5FF.toInt(),
         southLabel = "A",
@@ -50,9 +52,10 @@ enum class ControllerProfile(
         id = "PLAYSTATION_STYLE",
         displayName = "PlayStation Style",
         subtitle = "DualShock / DualSense Layout (✕ ○ □ △)",
+        btDeviceName = "DualSense Wireless Controller",
         sdpName = "Wireless Controller",
-        sdpDescription = "PlayStation-Style Wireless Controller",
-        sdpProvider = "DroidPad",
+        sdpDescription = "Wireless Gamepad",
+        sdpProvider = "Sony Interactive",
         accentColorHex = 0xFF0070D1.toInt(),
         secondaryColorHex = 0xFF38BDF8.toInt(),
         southLabel = "✕",
@@ -71,9 +74,10 @@ enum class ControllerProfile(
         id = "SWITCH_STYLE",
         displayName = "Switch Pro Style",
         subtitle = "Swapped B/A & Y/X Face Layout",
+        btDeviceName = "Pro Controller",
         sdpName = "Pro Controller",
-        sdpDescription = "Nintendo Pro Layout Controller",
-        sdpProvider = "DroidPad",
+        sdpDescription = "Switch Wireless Controller",
+        sdpProvider = "Nintendo",
         accentColorHex = 0xFFE60012.toInt(),
         secondaryColorHex = 0xFFFF5252.toInt(),
         southLabel = "B",
@@ -92,8 +96,9 @@ enum class ControllerProfile(
         id = "MOBILE_ARCADE",
         displayName = "Mobile & Arcade",
         subtitle = "High-Contrast Emulators & Racing",
-        sdpName = "DroidPad Turbo",
-        sdpDescription = "Arcade & Mobile HID Pad",
+        btDeviceName = "DroidPad Controller",
+        sdpName = "DroidPad Wireless Controller",
+        sdpDescription = "Arcade Wireless Gamepad",
         sdpProvider = "DroidPad",
         accentColorHex = 0xFFFF9800.toInt(),
         secondaryColorHex = 0xFFFFD54F.toInt(),
@@ -114,5 +119,9 @@ enum class ControllerProfile(
         /** Resolves a [ControllerProfile] by [id], defaulting to [UNIVERSAL_XBOX]. */
         fun fromId(id: String?): ControllerProfile =
             values().firstOrNull { it.id == id } ?: UNIVERSAL_XBOX
+
+        /** Returns true if [name] matches any spoofed controller Bluetooth adapter name. */
+        fun isSpoofedBtName(name: String?): Boolean =
+            !name.isNullOrBlank() && values().any { it.btDeviceName == name }
     }
 }

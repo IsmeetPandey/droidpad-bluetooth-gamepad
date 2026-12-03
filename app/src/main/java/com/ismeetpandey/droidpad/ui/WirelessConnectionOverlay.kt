@@ -56,6 +56,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     private val etManualPort: EditText
     private val btnConnectManualIp: Button
     private val tvOverlayBtStatus: TextView
+    private val tvOverlayBtBroadcastName: TextView
     private val btnOverlayDiscoverable: Button
     private val overlayBtDevicesContainer: LinearLayout
 
@@ -89,6 +90,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         etManualPort = findViewById(R.id.etManualPort)
         btnConnectManualIp = findViewById(R.id.btnConnectManualIp)
         tvOverlayBtStatus = findViewById(R.id.tvOverlayBtStatus)
+        tvOverlayBtBroadcastName = findViewById(R.id.tvOverlayBtBroadcastName)
         btnOverlayDiscoverable = findViewById(R.id.btnOverlayDiscoverable)
         overlayBtDevicesContainer = findViewById(R.id.overlayBtDevicesContainer)
 
@@ -160,6 +162,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         }
 
         btnOverlayDiscoverable.setOnClickListener {
+            hidService?.ensureControllerBtIdentityApplied()
             onDiscoverableRequested?.invoke()
         }
 
@@ -214,6 +217,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         val store = prefs ?: return
         updateTransportVisibility(store.transportMode)
         highlightProfile(store.profile)
+        updateBroadcastChipFromPrefs(store.profile)
         highlightLayout(store.controlLayout)
         highlightGyro(store.gyroMode)
         if (!etManualIp.hasFocus()) {
@@ -380,6 +384,25 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
             else -> "${snap.state.label} • ${snap.activeProfile.displayName}"
         }
 
+        val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
+        val adapterName = snap.activeBtAdapterName
+        when {
+            snap.btNameSpoofed && !adapterName.isNullOrBlank() -> {
+                tvOverlayBtBroadcastName.text = "Broadcast Name: $adapterName"
+                tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
+            }
+            !adapterName.isNullOrBlank() -> {
+                tvOverlayBtBroadcastName.text = "Broadcast Name: $adapterName"
+                tvOverlayBtBroadcastName.setTextColor(
+                    ContextCompat.getColor(
+                        context,
+                        if (spoofEnabled) R.color.status_amber else R.color.text_secondary
+                    )
+                )
+            }
+            else -> updateBroadcastChipFromPrefs(snap.activeProfile)
+        }
+
         val signature = if (snap.pairedDevices.isEmpty()) {
             "EMPTY"
         } else {
@@ -454,6 +477,21 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
             row.addView(btn)
             overlayBtDevicesContainer.addView(row)
         }
+    }
+
+    private fun updateBroadcastChipFromPrefs(profile: ControllerProfile) {
+        val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
+        tvOverlayBtBroadcastName.text = if (spoofEnabled) {
+            "Broadcast Name: ${profile.btDeviceName}"
+        } else {
+            "Broadcast Name: Phone Default"
+        }
+        tvOverlayBtBroadcastName.setTextColor(
+            ContextCompat.getColor(
+                context,
+                if (spoofEnabled) R.color.accent_cyan else R.color.text_secondary
+            )
+        )
     }
 
     private fun updateTransportVisibility(mode: TransportMode) {

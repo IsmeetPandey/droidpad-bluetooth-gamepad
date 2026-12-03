@@ -76,6 +76,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 svc.setTransportMode(prefs.transportMode)
                 svc.setProfile(prefs.profile)
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
+                svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
                 svc.setControllerUiVisible(isControllerUiStarted)
                 if (isControllerUiStarted) {
                     registerSnapshotListenerIfNeeded()
@@ -216,6 +217,7 @@ class GamepadActivity : Activity(), SensorEventListener {
             svc.setTransportMode(prefs.transportMode)
             svc.setProfile(prefs.profile)
             svc.setRumbleEnabled(prefs.rumbleEnabled)
+            svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
             svc.refreshEnvironmentAndRegister()
             if (connectionOverlay.visibility != View.VISIBLE) {
                 svc.autoConnectIfNeeded(

@@ -77,6 +77,8 @@ class MainActivity : Activity() {
     private lateinit var btnProfilePs: Button
     private lateinit var btnProfileSwitch: Button
     private lateinit var btnProfileArcade: Button
+    private lateinit var switchSpoofBtName: Switch
+    private lateinit var tvBtBroadcastName: TextView
 
     // Control Layout 3-Chip Strip
     private lateinit var btnMainLayoutPro: Button
@@ -136,6 +138,7 @@ class MainActivity : Activity() {
                 svc.setTransportMode(prefs.transportMode)
                 svc.setProfile(prefs.profile)
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
+                svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
                 svc.setMainUiVisible(isActivityStarted)
                 if (isActivityStarted) {
                     registerSnapshotListenerIfNeeded()
@@ -202,6 +205,7 @@ class MainActivity : Activity() {
             svc.setTransportMode(prefs.transportMode)
             svc.setProfile(prefs.profile)
             svc.setRumbleEnabled(prefs.rumbleEnabled)
+            svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
             svc.refreshEnvironmentAndRegister()
             if (prefs.transportMode == TransportMode.WIFI_XINPUT) {
                 svc.startWifiDiscovery()
@@ -290,6 +294,8 @@ class MainActivity : Activity() {
         btnProfilePs = findViewById(R.id.btnProfilePs)
         btnProfileSwitch = findViewById(R.id.btnProfileSwitch)
         btnProfileArcade = findViewById(R.id.btnProfileArcade)
+        switchSpoofBtName = findViewById(R.id.switchSpoofBtName)
+        tvBtBroadcastName = findViewById(R.id.tvBtBroadcastName)
 
         btnMainLayoutPro = findViewById(R.id.btnMainLayoutPro)
         btnMainLayoutRacing = findViewById(R.id.btnMainLayoutRacing)
@@ -371,6 +377,7 @@ class MainActivity : Activity() {
                 ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
                 return@setOnClickListener
             }
+            hidService?.ensureControllerBtIdentityApplied()
             val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
                 putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
             }
@@ -387,6 +394,13 @@ class MainActivity : Activity() {
         btnProfilePs.setOnClickListener { selectProfile(ControllerProfile.PLAYSTATION_STYLE) }
         btnProfileSwitch.setOnClickListener { selectProfile(ControllerProfile.SWITCH_STYLE) }
         btnProfileArcade.setOnClickListener { selectProfile(ControllerProfile.MOBILE_ARCADE) }
+
+        switchSpoofBtName.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.spoofControllerNameEnabled = isChecked
+            hidService?.setSpoofControllerNameEnabled(isChecked)
+            renderIdleBroadcastBadge(prefs.profile)
+        }
 
         btnMainLayoutPro.setOnClickListener { selectLayout(ControlLayout.PRO_STANDARD) }
         btnMainLayoutRacing.setOnClickListener { selectLayout(ControlLayout.RACING_WHEEL) }
@@ -483,6 +497,7 @@ class MainActivity : Activity() {
             highlightSelectedTransport(mode)
             updateTransportHostCardVisibility(mode)
             highlightSelectedProfile(prefs.profile)
+            switchSpoofBtName.isChecked = prefs.spoofControllerNameEnabled
             highlightSelectedLayout(prefs.controlLayout)
             highlightGyroMode(prefs.gyroMode)
 
@@ -649,6 +664,42 @@ class MainActivity : Activity() {
             isConnectedOrConnecting = false,
             hasSavedTarget = hasSavedReconnectTarget(mode, emptyList())
         )
+        renderIdleBroadcastBadge(prefs.profile)
+    }
+
+    private fun renderIdleBroadcastBadge(profile: ControllerProfile) {
+        val label = if (prefs.spoofControllerNameEnabled) {
+            "Broadcast Name: ${profile.btDeviceName}"
+        } else {
+            "Broadcast Name: Phone Default"
+        }
+        tvBtBroadcastName.text = label
+        tvBtBroadcastName.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (prefs.spoofControllerNameEnabled) R.color.accent_cyan else R.color.text_secondary
+            )
+        )
+    }
+
+    private fun renderBtBroadcastBadge(snap: HidServiceSnapshot) {
+        val adapterName = snap.activeBtAdapterName
+        when {
+            snap.btNameSpoofed && !adapterName.isNullOrBlank() -> {
+                tvBtBroadcastName.text = "Broadcast Name: $adapterName"
+                tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
+            }
+            !adapterName.isNullOrBlank() -> {
+                tvBtBroadcastName.text = "Broadcast Name: $adapterName"
+                tvBtBroadcastName.setTextColor(
+                    ContextCompat.getColor(
+                        this,
+                        if (prefs.spoofControllerNameEnabled) R.color.status_amber else R.color.text_secondary
+                    )
+                )
+            }
+            else -> renderIdleBroadcastBadge(snap.activeProfile)
+        }
     }
 
     private fun renderSnapshot(snap: HidServiceSnapshot) {
@@ -720,6 +771,7 @@ class MainActivity : Activity() {
 
         renderWifiHosts(snap)
         renderPairedBtDevices(snap)
+        renderBtBroadcastBadge(snap)
     }
 
     private fun setPulseColor(colorRes: Int) {

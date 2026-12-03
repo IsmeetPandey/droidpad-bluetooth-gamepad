@@ -28,6 +28,9 @@
     <string name="btn_connect">Connect</string>
     <string name="btn_make_discoverable">Discoverable</string>
     <string name="label_identity_profile">Gamepad Identity</string>
+    <string name="label_spoof_bt_name">Spoof Controller Name</string>
+    <string name="bt_broadcast_name_default">Broadcast Name: Xbox Wireless Controller</string>
+    <string name="bt_spoof_tip">Tip: If Windows still shows your old phone name, remove &amp; re-pair it. For native Microsoft Xbox 360 (VID_045E), use Same-Wi-Fi Xbox.</string>
     <string name="label_quick_ergonomics">Layout &amp; Motion</string>
     <string name="layout_pro">Pro Standard</string>
     <string name="layout_racing">Racing Wheel</string>
