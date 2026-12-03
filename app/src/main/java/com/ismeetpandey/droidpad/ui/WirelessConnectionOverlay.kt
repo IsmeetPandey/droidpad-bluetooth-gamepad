@@ -14,6 +14,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.ismeetpandey.droidpad.R
+import com.ismeetpandey.droidpad.bluetooth.BtIdentityHealth
 import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
 import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
@@ -34,6 +35,8 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     var onGyroModeChanged: ((GyroMode) -> Unit)? = null
     var onRecenterGyro: (() -> Unit)? = null
     var onDiscoverableRequested: (() -> Unit)? = null
+    var onEnableBluetoothRequested: (() -> Unit)? = null
+    var onOpenBluetoothSettingsRequested: (() -> Unit)? = null
     var onFullSettingsRequested: (() -> Unit)? = null
     var onCloseRequested: (() -> Unit)? = null
 
@@ -42,6 +45,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
     private var lastRenderedWifiSignature: String? = null
     private var lastRenderedBtSignature: String? = null
+    private var lastGuideHealth: BtIdentityHealth = BtIdentityHealth.DISABLED
 
     private val btnOverlayDisconnect: Button
     private val btnModeBluetooth: Button
@@ -57,9 +61,15 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     private val btnConnectManualIp: Button
     private val tvOverlayBtStatus: TextView
     private val tvOverlayBtBroadcastName: TextView
+    private val cardOverlayBtGuide: LinearLayout
+    private val tvOverlayBtGuideTitle: TextView
+    private val tvOverlayBtGuideDesc: TextView
+    private val btnOverlayBtGuidePrimary: Button
+    private val btnOverlayBtGuideSecondary: Button
     private val btnOverlayDiscoverable: Button
     private val overlayBtDevicesContainer: LinearLayout
 
+    private val btnOverlayAutoBestMetadata: Button
     private val btnOverlayProfileXbox: Button
     private val btnOverlayProfilePs: Button
     private val btnOverlayProfileSwitch: Button
@@ -91,9 +101,15 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         btnConnectManualIp = findViewById(R.id.btnConnectManualIp)
         tvOverlayBtStatus = findViewById(R.id.tvOverlayBtStatus)
         tvOverlayBtBroadcastName = findViewById(R.id.tvOverlayBtBroadcastName)
+        cardOverlayBtGuide = findViewById(R.id.cardOverlayBtGuide)
+        tvOverlayBtGuideTitle = findViewById(R.id.tvOverlayBtGuideTitle)
+        tvOverlayBtGuideDesc = findViewById(R.id.tvOverlayBtGuideDesc)
+        btnOverlayBtGuidePrimary = findViewById(R.id.btnOverlayBtGuidePrimary)
+        btnOverlayBtGuideSecondary = findViewById(R.id.btnOverlayBtGuideSecondary)
         btnOverlayDiscoverable = findViewById(R.id.btnOverlayDiscoverable)
         overlayBtDevicesContainer = findViewById(R.id.overlayBtDevicesContainer)
 
+        btnOverlayAutoBestMetadata = findViewById(R.id.btnOverlayAutoBestMetadata)
         btnOverlayProfileXbox = findViewById(R.id.btnOverlayProfileXbox)
         btnOverlayProfilePs = findViewById(R.id.btnOverlayProfilePs)
         btnOverlayProfileSwitch = findViewById(R.id.btnOverlayProfileSwitch)
@@ -166,6 +182,34 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
             onDiscoverableRequested?.invoke()
         }
 
+        btnOverlayBtGuidePrimary.setOnClickListener {
+            when (lastGuideHealth) {
+                BtIdentityHealth.BT_OFF,
+                BtIdentityHealth.AWAITING_BT_ON -> onEnableBluetoothRequested?.invoke()
+                BtIdentityHealth.NEEDS_BT_CYCLE -> onOpenBluetoothSettingsRequested?.invoke()
+                BtIdentityHealth.OEM_RENAME_BLOCKED -> {
+                    prefs?.transportMode = TransportMode.WIFI_XINPUT
+                    hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
+                    hidService?.startWifiDiscovery()
+                    updateTransportVisibility(TransportMode.WIFI_XINPUT)
+                }
+                else -> Unit
+            }
+        }
+
+        btnOverlayBtGuideSecondary.setOnClickListener {
+            onOpenBluetoothSettingsRequested?.invoke()
+        }
+
+        btnOverlayAutoBestMetadata.setOnClickListener {
+            prefs?.let {
+                it.autoBestMetadataEnabled = true
+                it.profile = ControllerProfile.UNIVERSAL_XBOX
+            }
+            highlightProfile(ControllerProfile.UNIVERSAL_XBOX)
+            hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX)
+            onProfileChanged?.invoke(ControllerProfile.UNIVERSAL_XBOX)
+        }
         btnOverlayProfileXbox.setOnClickListener { selectProfile(ControllerProfile.UNIVERSAL_XBOX) }
         btnOverlayProfilePs.setOnClickListener { selectProfile(ControllerProfile.PLAYSTATION_STYLE) }
         btnOverlayProfileSwitch.setOnClickListener { selectProfile(ControllerProfile.SWITCH_STYLE) }
@@ -215,9 +259,10 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
     fun syncFromPrefs() {
         val store = prefs ?: return
+        val effective = store.effectiveProfile()
         updateTransportVisibility(store.transportMode)
-        highlightProfile(store.profile)
-        updateBroadcastChipFromPrefs(store.profile)
+        highlightProfile(effective)
+        updateBroadcastChipFromPrefs(effective)
         highlightLayout(store.controlLayout)
         highlightGyro(store.gyroMode)
         if (!etManualIp.hasFocus()) {
@@ -387,6 +432,11 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
         val adapterName = snap.activeBtAdapterName
         when {
+            snap.btIdentityHealth == BtIdentityHealth.VERIFIED_CONTROLLER -> {
+                val verifiedName = adapterName ?: snap.activeProfile.btDeviceName
+                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_verified_identity_fmt, verifiedName)
+                tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
+            }
             snap.btNameSpoofed && !adapterName.isNullOrBlank() -> {
                 tvOverlayBtBroadcastName.text = "Broadcast Name: $adapterName"
                 tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
@@ -402,6 +452,8 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
             }
             else -> updateBroadcastChipFromPrefs(snap.activeProfile)
         }
+
+        renderOverlayBtGuide(snap)
 
         val signature = if (snap.pairedDevices.isEmpty()) {
             "EMPTY"
@@ -479,6 +531,65 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         }
     }
 
+    private fun renderOverlayBtGuide(snap: HidServiceSnapshot) {
+        val guideHealth = when {
+            snap.transportMode != TransportMode.BLUETOOTH_HID -> BtIdentityHealth.DISABLED
+            snap.state == HidConnectionState.PERMISSION_REQUIRED ||
+                snap.state == HidConnectionState.UNSUPPORTED -> BtIdentityHealth.DISABLED
+            snap.state == HidConnectionState.BT_DISABLED &&
+                snap.btIdentityHealth == BtIdentityHealth.DISABLED -> BtIdentityHealth.BT_OFF
+            else -> snap.btIdentityHealth
+        }
+        lastGuideHealth = guideHealth
+
+        val profileName = snap.activeProfile.btDeviceName
+        when (guideHealth) {
+            BtIdentityHealth.BT_OFF -> {
+                cardOverlayBtGuide.visibility = View.VISIBLE
+                tvOverlayBtGuideTitle.text = context.getString(R.string.bt_guide_title_bt_off)
+                tvOverlayBtGuideTitle.setTextColor(ContextCompat.getColor(context, R.color.status_amber))
+                tvOverlayBtGuideDesc.text = context.getString(R.string.bt_guide_desc_bt_off, profileName)
+                btnOverlayBtGuidePrimary.text = context.getString(R.string.bt_guide_btn_turn_on)
+                btnOverlayBtGuidePrimary.setBackgroundResource(R.drawable.bg_cta_button)
+                btnOverlayBtGuidePrimary.setTextColor(ContextCompat.getColor(context, R.color.bg_obsidian))
+                btnOverlayBtGuideSecondary.visibility = View.GONE
+            }
+            BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                cardOverlayBtGuide.visibility = View.VISIBLE
+                tvOverlayBtGuideTitle.text = context.getString(R.string.bt_guide_title_needs_cycle)
+                tvOverlayBtGuideTitle.setTextColor(ContextCompat.getColor(context, R.color.status_amber))
+                tvOverlayBtGuideDesc.text = context.getString(R.string.bt_guide_desc_needs_cycle, profileName)
+                btnOverlayBtGuidePrimary.text = context.getString(R.string.bt_guide_btn_cycle)
+                btnOverlayBtGuidePrimary.setBackgroundResource(R.drawable.bg_secondary_button)
+                btnOverlayBtGuidePrimary.setTextColor(ContextCompat.getColor(context, R.color.accent_cyan))
+                btnOverlayBtGuideSecondary.visibility = View.GONE
+            }
+            BtIdentityHealth.AWAITING_BT_ON -> {
+                cardOverlayBtGuide.visibility = View.VISIBLE
+                tvOverlayBtGuideTitle.text = context.getString(R.string.bt_guide_title_awaiting_on)
+                tvOverlayBtGuideTitle.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
+                tvOverlayBtGuideDesc.text = context.getString(R.string.bt_guide_desc_awaiting_on, profileName)
+                btnOverlayBtGuidePrimary.text = context.getString(R.string.bt_guide_btn_turn_on_now)
+                btnOverlayBtGuidePrimary.setBackgroundResource(R.drawable.bg_cta_button)
+                btnOverlayBtGuidePrimary.setTextColor(ContextCompat.getColor(context, R.color.bg_obsidian))
+                btnOverlayBtGuideSecondary.visibility = View.GONE
+            }
+            BtIdentityHealth.OEM_RENAME_BLOCKED -> {
+                cardOverlayBtGuide.visibility = View.VISIBLE
+                tvOverlayBtGuideTitle.text = context.getString(R.string.bt_guide_title_oem_blocked)
+                tvOverlayBtGuideTitle.setTextColor(ContextCompat.getColor(context, R.color.status_red))
+                tvOverlayBtGuideDesc.text = context.getString(R.string.bt_guide_desc_oem_blocked)
+                btnOverlayBtGuidePrimary.text = context.getString(R.string.bt_guide_btn_use_wifi)
+                btnOverlayBtGuidePrimary.setBackgroundResource(R.drawable.bg_secondary_button)
+                btnOverlayBtGuidePrimary.setTextColor(ContextCompat.getColor(context, R.color.accent_cyan))
+                btnOverlayBtGuideSecondary.visibility = View.VISIBLE
+            }
+            else -> {
+                cardOverlayBtGuide.visibility = View.GONE
+            }
+        }
+    }
+
     private fun updateBroadcastChipFromPrefs(profile: ControllerProfile) {
         val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
         tvOverlayBtBroadcastName.text = if (spoofEnabled) {
@@ -504,6 +615,9 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     }
 
     private fun selectProfile(profile: ControllerProfile) {
+        if (profile != ControllerProfile.UNIVERSAL_XBOX) {
+            prefs?.autoBestMetadataEnabled = false
+        }
         prefs?.profile = profile
         highlightProfile(profile)
         hidService?.setProfile(profile)
@@ -511,6 +625,14 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     }
 
     private fun highlightProfile(profile: ControllerProfile) {
+        val autoBestActive = (prefs?.autoBestMetadataEnabled ?: true) &&
+            profile == ControllerProfile.UNIVERSAL_XBOX
+        applyChipState(btnOverlayAutoBestMetadata, autoBestActive)
+        btnOverlayAutoBestMetadata.text = if (autoBestActive) {
+            "✓ ${context.getString(R.string.btn_auto_best_metadata)}"
+        } else {
+            context.getString(R.string.btn_auto_best_metadata)
+        }
         applyChipState(btnOverlayProfileXbox, profile == ControllerProfile.UNIVERSAL_XBOX)
         applyChipState(btnOverlayProfilePs, profile == ControllerProfile.PLAYSTATION_STYLE)
         applyChipState(btnOverlayProfileSwitch, profile == ControllerProfile.SWITCH_STYLE)

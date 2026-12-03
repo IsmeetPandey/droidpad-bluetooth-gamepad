@@ -50,4 +50,9 @@ class ControllerProfileTest {
         assertFalse(ControllerProfile.isSpoofedBtName("RMX3870"))
         assertFalse(ControllerProfile.isSpoofedBtName("Ismeet's Phone"))
     }
+
+    @Test
+    fun autoBestProfileDefaultsToUniversalXbox() {
+        assertEquals(ControllerProfile.UNIVERSAL_XBOX, ControllerProfile.AUTO_BEST_PROFILE)
+    }
 }

@@ -116,6 +116,9 @@ enum class ControllerProfile(
     );
 
     companion object {
+        /** Optimal default profile for PC, Steam & Bluetooth HID compatibility. */
+        val AUTO_BEST_PROFILE: ControllerProfile = UNIVERSAL_XBOX
+
         /** Resolves a [ControllerProfile] by [id], defaulting to [UNIVERSAL_XBOX]. */
         fun fromId(id: String?): ControllerProfile =
             values().firstOrNull { it.id == id } ?: UNIVERSAL_XBOX

@@ -299,6 +299,70 @@
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
+                <!-- Guided Bluetooth Turn-On & Identity Recovery Banner -->
+                <LinearLayout
+                    android:id="@+id/cardOverlayBtGuide"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_segment_track"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvOverlayBtGuideTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/bt_guide_title_bt_off"
+                        android:textColor="@color/status_amber"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvOverlayBtGuideDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnOverlayBtGuidePrimary"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_cta_button"
+                            android:stateListAnimator="@null"
+                            android:text="@string/bt_guide_btn_turn_on"
+                            android:textAllCaps="false"
+                            android:textColor="@color/bg_obsidian"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnOverlayBtGuideSecondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="6dp"
+                            android:background="@drawable/bg_chip_idle"
+                            android:paddingHorizontal="12dp"
+                            android:stateListAnimator="@null"
+                            android:text="@string/bt_guide_btn_bt_settings"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </LinearLayout>
+
                 <LinearLayout
                     android:id="@+id/overlayBtDevicesContainer"
                     android:layout_width="match_parent"
@@ -319,6 +383,19 @@
                         android:layout_height="wrap_content"
                         android:text="@string/label_identity_profile"
                         android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnOverlayAutoBestMetadata"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_chip_active"
+                        android:stateListAnimator="@null"
+                        android:text="@string/btn_auto_best_metadata"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
                         android:textSize="12sp"
                         android:textStyle="bold" />
 

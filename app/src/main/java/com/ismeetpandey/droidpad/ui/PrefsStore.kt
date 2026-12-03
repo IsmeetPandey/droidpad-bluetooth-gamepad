@@ -91,6 +91,17 @@ class PrefsStore(context: Context) {
         get() = prefs.getString("saved_orig_bt_name", null)
         set(value) = prefs.edit().putString("saved_orig_bt_name", value).apply()
 
+    var autoBestMetadataEnabled: Boolean
+        get() = prefs.getBoolean("auto_best_metadata", true)
+        set(value) = prefs.edit().putBoolean("auto_best_metadata", value).apply()
+
+    var lastVerifiedBtSpoofName: String?
+        get() = prefs.getString("last_verified_bt_name", null)
+        set(value) = prefs.edit().putString("last_verified_bt_name", value).apply()
+
+    fun effectiveProfile(): ControllerProfile =
+        if (autoBestMetadataEnabled) ControllerProfile.UNIVERSAL_XBOX else profile
+
     fun deadzoneFraction(): Float = deadzonePercent / 100f
     fun gyroSensitivityFraction(): Float = gyroSensitivityPercent / 100f
 }

@@ -20,6 +20,7 @@ import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.View
@@ -74,7 +75,7 @@ class GamepadActivity : Activity(), SensorEventListener {
             val binder = service as? HidGamepadService.LocalBinder ?: return
             hidService = binder.getService().also { svc ->
                 svc.setTransportMode(prefs.transportMode)
-                svc.setProfile(prefs.profile)
+                svc.setProfile(prefs.effectiveProfile())
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
                 svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
                 svc.setControllerUiVisible(isControllerUiStarted)
@@ -114,7 +115,7 @@ class GamepadActivity : Activity(), SensorEventListener {
         val root = FrameLayout(this)
 
         canvasView = GamepadCanvasView(this).apply {
-            setProfile(prefs.profile)
+            setProfile(prefs.effectiveProfile())
             setLayout(prefs.controlLayout)
             setDeadzone(prefs.deadzoneFraction())
             setFloatingSticksEnabled(prefs.floatingSticksEnabled)
@@ -172,6 +173,12 @@ class GamepadActivity : Activity(), SensorEventListener {
             onDiscoverableRequested = {
                 requestBluetoothDiscoverable()
             }
+            onEnableBluetoothRequested = {
+                requestEnableBluetooth()
+            }
+            onOpenBluetoothSettingsRequested = {
+                openBluetoothSettings()
+            }
             onFullSettingsRequested = {
                 openFullSettings()
             }
@@ -215,7 +222,7 @@ class GamepadActivity : Activity(), SensorEventListener {
 
         hidService?.let { svc ->
             svc.setTransportMode(prefs.transportMode)
-            svc.setProfile(prefs.profile)
+            svc.setProfile(prefs.effectiveProfile())
             svc.setRumbleEnabled(prefs.rumbleEnabled)
             svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
             svc.refreshEnvironmentAndRegister()
@@ -279,7 +286,7 @@ class GamepadActivity : Activity(), SensorEventListener {
 
     private fun syncFromPrefs() {
         applyWindowAndOrientationPrefs()
-        canvasView.setProfile(prefs.profile)
+        canvasView.setProfile(prefs.effectiveProfile())
         canvasView.setLayout(prefs.controlLayout)
         canvasView.setDeadzone(prefs.deadzoneFraction())
         canvasView.setFloatingSticksEnabled(prefs.floatingSticksEnabled)
@@ -518,12 +525,42 @@ class GamepadActivity : Activity(), SensorEventListener {
         val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
             putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
         }
+        isOpeningSettings = true
         try {
             startActivity(discoverableIntent)
         } catch (_: SecurityException) {
+            isOpeningSettings = false
             Toast.makeText(this, "Grant Bluetooth permissions in Settings first", Toast.LENGTH_SHORT).show()
         } catch (_: ActivityNotFoundException) {
+            isOpeningSettings = false
             Toast.makeText(this, "Bluetooth discoverability unavailable on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun requestEnableBluetooth() {
+        if (!hasBluetoothConnectPermission()) {
+            Toast.makeText(this, "Grant Bluetooth permissions in Settings first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isOpeningSettings = true
+        try {
+            startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        } catch (_: SecurityException) {
+            isOpeningSettings = false
+            Toast.makeText(this, "Grant Bluetooth permissions in Settings first", Toast.LENGTH_SHORT).show()
+        } catch (_: ActivityNotFoundException) {
+            isOpeningSettings = false
+            openBluetoothSettings()
+        }
+    }
+
+    private fun openBluetoothSettings() {
+        isOpeningSettings = true
+        try {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            isOpeningSettings = false
+            Toast.makeText(this, "Bluetooth settings unavailable on this device", Toast.LENGTH_SHORT).show()
         }
     }
 

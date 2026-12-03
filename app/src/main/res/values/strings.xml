@@ -10,6 +10,8 @@
     <string name="hero_action_disconnect">Disconnect</string>
     <string name="hero_action_reconnect">Reconnect</string>
     <string name="hero_action_test">Test</string>
+    <string name="hero_action_turn_on_bt">Turn On BT</string>
+    <string name="hero_action_cycle_bt">Cycle BT</string>
 
     <string name="overlay_title">Wireless Console</string>
     <string name="overlay_full_settings">Full Settings</string>
@@ -28,8 +30,23 @@
     <string name="btn_connect">Connect</string>
     <string name="btn_make_discoverable">Discoverable</string>
     <string name="label_identity_profile">Gamepad Identity</string>
+    <string name="btn_auto_best_metadata">Auto Best Metadata (Xbox HID)</string>
     <string name="label_spoof_bt_name">Spoof Controller Name</string>
     <string name="bt_broadcast_name_default">Broadcast Name: Xbox Wireless Controller</string>
+    <string name="bt_verified_identity_fmt">✓ Verified Controller Identity: %1$s</string>
+    <string name="bt_guide_title_bt_off">Step 1: Turn On Bluetooth</string>
+    <string name="bt_guide_desc_bt_off">Turn on Bluetooth so DroidPad can advertise as %1$s and reconnect to paired hosts.</string>
+    <string name="bt_guide_btn_turn_on">Turn On Bluetooth</string>
+    <string name="bt_guide_title_needs_cycle">Controller Identity Needs BT Refresh</string>
+    <string name="bt_guide_desc_needs_cycle">Metadata set to %1$s. Toggle Bluetooth OFF → ON once so laptops scan this device as a Controller (your connection will auto-resume).</string>
+    <string name="bt_guide_btn_cycle">Toggle Bluetooth (OFF → ON)</string>
+    <string name="bt_guide_title_awaiting_on">Step 2: Turn Bluetooth Back On</string>
+    <string name="bt_guide_desc_awaiting_on">Bluetooth is OFF for identity refresh. Turn Bluetooth back ON now to lock in %1$s and auto-resume your host connection.</string>
+    <string name="bt_guide_btn_turn_on_now">Turn On Bluetooth Now</string>
+    <string name="bt_guide_title_oem_blocked">Bluetooth Rename Blocked by ROM</string>
+    <string name="bt_guide_desc_oem_blocked">This ROM blocked automatic Bluetooth renaming. Use Same-Wi-Fi Xbox for native Microsoft VID_045E, or rename your phone manually in Bluetooth settings.</string>
+    <string name="bt_guide_btn_use_wifi">Use Same-Wi-Fi Xbox (Native VID_045E)</string>
+    <string name="bt_guide_btn_bt_settings">Bluetooth Settings</string>
     <string name="bt_spoof_tip">Tip: If Windows still shows your old phone name, remove &amp; re-pair it. For native Microsoft Xbox 360 (VID_045E), use Same-Wi-Fi Xbox.</string>
     <string name="label_quick_ergonomics">Layout &amp; Motion</string>
     <string name="layout_pro">Pro Standard</string>

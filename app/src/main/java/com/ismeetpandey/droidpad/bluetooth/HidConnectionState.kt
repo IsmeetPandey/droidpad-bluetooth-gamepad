@@ -46,7 +46,8 @@ data class HidServiceSnapshot(
     val connectedWifiHost: DiscoveredHost? = null,
     val lastRumble: RumbleFeedback = RumbleFeedback(0, 0, 0),
     val activeBtAdapterName: String? = null,
-    val btNameSpoofed: Boolean = false
+    val btNameSpoofed: Boolean = false,
+    val btIdentityHealth: BtIdentityHealth = BtIdentityHealth.DISABLED
 ) {
     val activeWifiHost: DiscoveredHost?
         get() = connectedWifiHost

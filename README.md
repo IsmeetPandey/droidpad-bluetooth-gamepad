@@ -1,4 +1,4 @@
-# DroidPad v2.2 — Dual Wireless Android Gamepad & XInput Bridge
+# DroidPad v2.3 — Dual Wireless Android Gamepad & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,21 +14,25 @@
 
 ---
 
-## Downloads (v2.2.0)
+## Downloads (v2.3.0)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.2.0-release.apk`](release/DroidPad-HID-v2.2.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.3.0-release.apk`](release/DroidPad-HID-v2.3.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
 | **Windows XInput Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Optional for Bluetooth HID; required only for **Same-Wi-Fi Xbox 360 XInput + Rumble**. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.2.0 & v2.1 Pro Controls
+## What's New in v2.3.0, v2.2.0 & v2.1 Pro Controls
 
+- **Auto-Best Controller Metadata + Guided BT Turn-On & OFF→ON Identity Recovery (v2.3.0):**
+  - **Auto-Best Metadata (`autoBestMetadataEnabled`):** Enabled by default (`Auto Best Metadata (Xbox HID)` chip in Settings and the in-canvas Wireless Overlay) so DroidPad automatically picks optimal controller metadata (`Xbox Wireless Controller`, `Microsoft`, `SUBCLASS2_GAMEPAD`) out of the box while still allowing one-tap manual selection of PlayStation, Switch, or Arcade profiles.
+  - **Live Identity Health Monitor (`BtIdentityMonitor`) & Drift Detection:** Listens to `BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED` alongside adapter state changes to detect OEM rename blocks (`OEM_RENAME_BLOCKED`), runtime name drift, or when Bluetooth was already ON during a rename (`NEEDS_BT_CYCLE`).
+  - **Guided Turn-On BT & OFF→ON Recovery with Auto-Reconnect:** Contextual recovery banner cards (`MainActivity` & `WirelessConnectionOverlay`) and synced Hero Action button (`Turn On BT` / `Cycle BT`) walk you through turning Bluetooth ON (`ACTION_REQUEST_ENABLE`) or cycling Bluetooth **OFF → ON** (`AWAITING_BT_ON` → `VERIFIED_CONTROLLER`) without prematurely reverting your spoofed name, then automatically re-register HID SDP and reconnect your last paired host once `READY`.
 - **Controller Bluetooth Identity Spoofing + Safe Auto-Restore (v2.2.0):** When **Spoof Controller Name** is enabled in Bluetooth HID mode, DroidPad automatically backs up your phone's real Bluetooth adapter name and broadcasts as the selected controller identity (`Xbox Wireless Controller`, `DualSense Wireless Controller`, `Pro Controller`, or `DroidPad Controller`) alongside matching HID SDP metadata before registering or becoming discoverable. On explicit Disconnect, switching to **Same-Wi-Fi Xbox**, turning Spoof off, or closing/removing the app task, DroidPad automatically restores your phone's original Bluetooth name.
   - **Honest Non-Root Platform Caveat:** On stock unrooted Android, public APIs cannot modify the Bluetooth Class of Device (`CoD`) or emulate Microsoft/Sony hardware `VID`/`PID` (`VID_045E` / `VID_054C`) over Bluetooth, and some OEM ROMs may block `BluetoothAdapter.setName()` (the live **Broadcast Name** badge turns amber if unchanged). If Windows previously paired with your phone and cached its old phone name, remove the old Bluetooth device on Windows and re-pair. For full native **Microsoft Xbox 360 (`VID_045E`)** device identity + dual-motor rumble in every PC game, use **Same-Wi-Fi Xbox**.
 - **Obsidian Hardware Console UI (Taste UI) & Ergonomic Tuning:** High-contrast obsidian console interface across Settings (`MainActivity`) and the in-canvas **Wireless Connection Overlay**, featuring live telemetry pulse, **Invert Gyro Y**, **Keep Screen On**, **Lock Landscape Orientation**, and one-tap **Test Rumble / Haptics**.
