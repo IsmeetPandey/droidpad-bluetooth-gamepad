@@ -1,4 +1,4 @@
-# DroidPad v2.6 — Dual Wireless Android Gamepad & XInput Bridge
+# DroidPad v2.6.1 — Dual Wireless Android Gamepad & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,20 +14,25 @@
 
 ---
 
-## Downloads (v2.6.0)
+## Downloads (v2.6.1)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.6.0-release.apk`](release/DroidPad-HID-v2.6.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.6.1-release.apk`](release/DroidPad-HID-v2.6.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
 | **Windows XInput Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Optional for Bluetooth HID; required only for **Same-Wi-Fi Xbox 360 XInput + Rumble**. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.6.0 (Strict Connection-Gated Gamepad Launch, Zero Stale Status & HID Timeout Recovery)
+## What's New in v2.6.1 (HID Pairing Error Recovery & Direct Step 3 Action)
+
+- **Preserve HID `READY` on Unpaired/Failed Connect (`HidStateMachine.onConnectFailedPreservingReady`):** Trying to connect to an unbonded or unreachable host no longer drops `HidConnectionState` into `ERROR` (which previously turned Step 2 red and locked the `Discoverable` button). Instead, `Step 2` stays green, stale `lastBtAddress` is cleared if unbonded, and `Discoverable` remains immediately usable.
+- **Inline Step 3 Action Button (`btnStep3Action`):** Added a direct `Discoverable` / `Scan LAN` button right inside Step 3 of the Setup Checklist so users can launch pairing directly from the checklist line.
+
+## Earlier Highlights (`v2.6.0` – `v2.5.0`)
 
 - **3-Step Setup Checklist & Strictly Gated Gamepad Launch (`LaunchFlowDecider.canOpenController` + `MainActivity`):** The gamepad canvas button (`btnLaunchGamepad`) now remains locked with actionable step labels until **Step 1 (Permissions & Radio)**, **Step 2 (HID Registered / Controller Identity Verified)**, and **Step 3 (Live Connected Host)** all turn green.
 - **No More `"Registering HID profile…"` Hang (`HidGamepadService`):** Added automatic `3000 ms` proxy acquisition & `2500 ms` registration timeouts with dual-mode `outQos` negotiation (alternating `64 B` L2CAP bucket settings and `null` QoS across retries), automatic adoption of OS-connected `BluetoothHidDevice` hosts, and a one-tap **Retry HID** button inside the checklist.

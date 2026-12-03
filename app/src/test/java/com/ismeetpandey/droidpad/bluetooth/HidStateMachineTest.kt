@@ -295,4 +295,20 @@ class HidStateMachineTest {
         assertFalse(HidStateMachine.shouldReconcileStaleBtLink(consecutiveFailures = 10, isProfileConnected = true))
         assertTrue(HidStateMachine.shouldReconcileStaleBtLink(consecutiveFailures = 8, isProfileConnected = false))
     }
+
+    @Test
+    fun connectFailurePreservesReadyStateSoDiscoverableRemainsEnabled() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(btSupported = true, btEnabled = true, hasPermissions = true)
+        assertEquals(HidConnectionState.READY, sm.onAppRegistered(true))
+
+        sm.onConnectRequested("Old-Laptop", "11:22:33:44:55:66")
+        assertEquals(HidConnectionState.CONNECTING, sm.state)
+
+        val next = sm.onConnectFailedPreservingReady("Connect failed — pair from host Bluetooth settings first")
+        assertEquals(HidConnectionState.READY, next)
+        assertNull(sm.connectedDeviceName)
+        assertNull(sm.connectedDeviceAddress)
+        assertEquals("Connect failed — pair from host Bluetooth settings first", sm.errorMessage)
+    }
 }

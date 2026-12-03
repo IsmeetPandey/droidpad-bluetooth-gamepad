@@ -171,6 +171,26 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
         return state
     }
 
+    /**
+     * Records a host connection failure while preserving [HidConnectionState.READY]
+     * whenever the HID SDP app itself remains registered, keeping Step 2 green and
+     * Discoverable unlocked for re-pairing.
+     */
+    fun onConnectFailedPreservingReady(message: String): HidConnectionState {
+        errorMessage = message
+        if (isGatedState()) {
+            clearConnectedDevice()
+            return state
+        }
+        if (state != HidConnectionState.CONNECTED) {
+            clearConnectedDevice()
+            if (state == HidConnectionState.CONNECTING || state == HidConnectionState.READY) {
+                state = HidConnectionState.READY
+            }
+        }
+        return state
+    }
+
     fun canSendReports(): Boolean = state == HidConnectionState.CONNECTED
 
     private fun isGatedState(): Boolean =

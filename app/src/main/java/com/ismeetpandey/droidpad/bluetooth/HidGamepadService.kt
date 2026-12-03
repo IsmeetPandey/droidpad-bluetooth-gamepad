@@ -1655,8 +1655,11 @@ class HidGamepadService : Service() {
             }
 
             if (target == null) {
-                stateMachine.onErrorPreservingActiveConnection(
-                    "Device not paired — pair in Android Bluetooth settings"
+                if (::prefs.isInitialized && prefs.lastBtAddress == address) {
+                    prefs.lastBtAddress = null
+                }
+                stateMachine.onConnectFailedPreservingReady(
+                    "Device not paired — tap Discoverable and pair from laptop"
                 )
                 previousDevice = null
                 wasPreviouslyConnected = false
@@ -1709,7 +1712,9 @@ class HidGamepadService : Service() {
                 if (stateMachine.state == HidConnectionState.CONNECTING &&
                     stateMachine.connectedDeviceAddress == target.address
                 ) {
-                    stateMachine.onError("Connect failed — pair from host Bluetooth settings first")
+                    stateMachine.onConnectFailedPreservingReady(
+                        "Connect failed — tap Discoverable and re-pair from laptop Bluetooth"
+                    )
                 }
             }
             notifyListeners()

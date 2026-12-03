@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private lateinit var tvSetupStep2: TextView
     private lateinit var btnRetryHidSetup: Button
     private lateinit var tvSetupStep3: TextView
+    private lateinit var btnStep3Action: Button
     private lateinit var tvSetupHint: TextView
     private lateinit var btnLaunchGamepad: Button
 
@@ -320,6 +321,7 @@ class MainActivity : Activity() {
         tvSetupStep2 = findViewById(R.id.tvSetupStep2)
         btnRetryHidSetup = findViewById(R.id.btnRetryHidSetup)
         tvSetupStep3 = findViewById(R.id.tvSetupStep3)
+        btnStep3Action = findViewById(R.id.btnStep3Action)
         tvSetupHint = findViewById(R.id.tvSetupHint)
         btnLaunchGamepad = findViewById(R.id.btnLaunchGamepad)
 
@@ -431,54 +433,16 @@ class MainActivity : Activity() {
             hidService?.connectWifiManual(ip, port)
         }
 
-        btnDiscoverable.setOnClickListener {
-            val missingBt = missingBluetoothPermissions()
-            if (missingBt.isNotEmpty()) {
-                ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
-                return@setOnClickListener
-            }
-            val snap = lastSnapshot ?: hidService?.getSnapshot()
-            val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
-            when {
-                snap == null || snap.state == HidConnectionState.REGISTERING ||
-                    snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
-                    Toast.makeText(this, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                snap.state == HidConnectionState.BT_DISABLED ||
-                    guideHealth == BtIdentityHealth.BT_OFF ||
-                    guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
-                    requestEnableBluetooth()
-                    return@setOnClickListener
-                }
-                guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
-                    Toast.makeText(
-                        this,
-                        "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    openBluetoothSettings()
-                    return@setOnClickListener
-                }
-                !isDiscoverableReady(snap) -> {
-                    Toast.makeText(this, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-            }
+        btnDiscoverable.setOnClickListener { onDiscoverableClicked() }
 
-            hidService?.ensureControllerBtIdentityApplied()
-            val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
-            }
-            isLaunchingSystemBtFlow = true
-            try {
-                startActivity(discoverableIntent)
-            } catch (_: SecurityException) {
-                isLaunchingSystemBtFlow = false
-                requestMissingPermissions()
-            } catch (_: ActivityNotFoundException) {
-                isLaunchingSystemBtFlow = false
-                Toast.makeText(this, "Bluetooth discoverability unavailable on this device", Toast.LENGTH_SHORT).show()
+        btnStep3Action.setOnClickListener {
+            val snap = lastSnapshot ?: hidService?.getSnapshot()
+            val mode = snap?.transportMode ?: prefs.transportMode
+            if (mode == TransportMode.WIFI_XINPUT) {
+                hidService?.startWifiDiscovery()
+                Toast.makeText(this, "Scanning LAN for Windows XInput Bridge…", Toast.LENGTH_SHORT).show()
+            } else {
+                onDiscoverableClicked()
             }
         }
 
@@ -960,6 +924,13 @@ class MainActivity : Activity() {
                 "Run pc-receiver/Run-DroidPad-XInput-Bridge.bat on Windows, then tap Scan LAN or Connect below. Gamepad unlocks only after Step 3 turns green."
             }
 
+            if (permsOk && !step3Ok && wifiState != WifiConnectionState.CONNECTING) {
+                btnStep3Action.text = getString(R.string.btn_scan_lan)
+                btnStep3Action.visibility = View.VISIBLE
+            } else {
+                btnStep3Action.visibility = View.GONE
+            }
+
             canOpen = snap != null && LaunchFlowDecider.canOpenController(
                 transportMode = TransportMode.WIFI_XINPUT,
                 hidState = snap.state,
@@ -1042,8 +1013,17 @@ class MainActivity : Activity() {
 
             tvSetupHint.text = if (step3Ok) {
                 "Bluetooth HID is live with $hostLabel. Works in Steam Input, emulators & joy.cpl (use Same-Wi-Fi Xbox for XInput-only games)."
+            } else if (!snap?.errorMessage.isNullOrBlank() && step2Ok) {
+                "${snap?.errorMessage} Remove old pairing on laptop if needed, then tap Discoverable."
             } else {
-                "Gamepad stays locked until Step 3 turns green. If phone Bluetooth settings showed connected earlier without Step 3 turning green, Remove old phone entry on Windows, tap Discoverable below, and re-pair."
+                "Gamepad stays locked until Step 3 turns green. Tap Discoverable right above, then pair from your laptop Bluetooth settings."
+            }
+
+            if (step2Ok && !step3Ok && hidState != HidConnectionState.CONNECTING) {
+                btnStep3Action.text = getString(R.string.btn_make_discoverable)
+                btnStep3Action.visibility = View.VISIBLE
+            } else {
+                btnStep3Action.visibility = View.GONE
             }
 
             canOpen = snap != null && LaunchFlowDecider.canOpenController(
@@ -1409,6 +1389,57 @@ class MainActivity : Activity() {
             } else {
                 hidService?.testHapticAndRumble()
             }
+        }
+    }
+
+    private fun onDiscoverableClicked() {
+        val missingBt = missingBluetoothPermissions()
+        if (missingBt.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
+            return
+        }
+        val snap = lastSnapshot ?: hidService?.getSnapshot()
+        val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
+        when {
+            snap == null || snap.state == HidConnectionState.REGISTERING ||
+                snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+                Toast.makeText(this, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
+                return
+            }
+            snap.state == HidConnectionState.BT_DISABLED ||
+                guideHealth == BtIdentityHealth.BT_OFF ||
+                guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                requestEnableBluetooth()
+                return
+            }
+            guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                Toast.makeText(
+                    this,
+                    "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                openBluetoothSettings()
+                return
+            }
+            !isDiscoverableReady(snap) -> {
+                Toast.makeText(this, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+
+        hidService?.ensureControllerBtIdentityApplied()
+        val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+        }
+        isLaunchingSystemBtFlow = true
+        try {
+            startActivity(discoverableIntent)
+        } catch (_: SecurityException) {
+            isLaunchingSystemBtFlow = false
+            requestMissingPermissions()
+        } catch (_: ActivityNotFoundException) {
+            isLaunchingSystemBtFlow = false
+            Toast.makeText(this, "Bluetooth discoverability unavailable on this device", Toast.LENGTH_SHORT).show()
         }
     }
 
