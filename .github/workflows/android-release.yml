@@ -61,9 +61,58 @@ jobs:
           path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
+  test-pc-receiver:
+    name: Test PC XInput Receiver
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Run PC receiver unit tests
+        run: pytest pc-receiver/tests -v
+
+  build-pc-receiver-exe:
+    name: Build Windows XInput Bridge (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PC receiver dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc-receiver/requirements.txt -r pc-receiver/requirements-dev.txt
+
+      - name: Build DroidPad-XInput-Bridge-win64.exe
+        shell: pwsh
+        run: pyinstaller --onefile --console --collect-all vgamepad --name DroidPad-XInput-Bridge-win64 --paths pc-receiver pc-receiver/receiver.py
+
+      - name: Upload Windows XInput Bridge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: droidpad-pc-receiver-exe
+          path: dist/DroidPad-XInput-Bridge-win64.exe
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, test-pc-receiver, build-pc-receiver-exe]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -74,22 +123,35 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: droidpad-apks
-          path: artifacts
+          path: artifacts/apks
 
-      - name: Prepare versioned release APK
+      - name: Download built Windows XInput Bridge
+        uses: actions/download-artifact@v4
+        with:
+          name: droidpad-pc-receiver-exe
+          path: artifacts/exe
+
+      - name: Prepare versioned release assets
         run: |
-          mkdir -p dist
-          if [ -f "artifacts/release/app-release.apk" ]; then
-            cp "artifacts/release/app-release.apk" "dist/DroidPad-HID-${GITHUB_REF_NAME}-release.apk"
-          elif [ -f "artifacts/release/app-release-unsigned.apk" ]; then
-            cp "artifacts/release/app-release-unsigned.apk" "dist/DroidPad-HID-${GITHUB_REF_NAME}-release-unsigned.apk"
+          mkdir -p release-assets
+          if [ -f "artifacts/apks/release/app-release.apk" ]; then
+            cp "artifacts/apks/release/app-release.apk" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release.apk"
+          elif [ -f "artifacts/apks/release/app-release-unsigned.apk" ]; then
+            cp "artifacts/apks/release/app-release-unsigned.apk" "release-assets/DroidPad-HID-${GITHUB_REF_NAME}-release-unsigned.apk"
           else
-            echo "No release APK found in artifacts/" >&2
+            echo "No release APK found in artifacts/apks/" >&2
+            exit 1
+          fi
+          if [ -f "artifacts/exe/DroidPad-XInput-Bridge-win64.exe" ]; then
+            cp "artifacts/exe/DroidPad-XInput-Bridge-win64.exe" "release-assets/DroidPad-XInput-Bridge-win64.exe"
+          else
+            echo "No DroidPad-XInput-Bridge-win64.exe found in artifacts/exe/" >&2
             exit 1
           fi
 
-      - name: Create GitHub Release & attach APK
+      - name: Create GitHub Release & attach assets
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.apk
+          files: |
+            release-assets/*
           generate_release_notes: true

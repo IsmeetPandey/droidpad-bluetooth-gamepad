@@ -1,53 +1,64 @@
-# DroidPad HID — Android Bluetooth HID Gamepad
+# DroidPad v2.0 — Dual Wireless Android Gamepad & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Android 9.0+](https://img.shields.io/badge/Android-9.0%2B%20(API%2028)-3DDC84.svg)](https://developer.android.com/reference/android/bluetooth/BluetoothHidDevice)
 [![Package ID](https://img.shields.io/badge/Package-com.ismeetpandey.droidpad-00E5FF.svg)](app/build.gradle.kts)
 
-**DroidPad HID** turns your Android phone into a low-latency, driverless wireless Bluetooth controller for Windows, Linux, macOS, Steam, and Android TV—with **no root**, **no PC companion server**, and **no USB cable** required.
+**DroidPad** turns your Android phone into a low-latency, **100% wireless** pro game controller with **zero USB cables** and **no root** required, powered by a **Dual Wireless Architecture**:
 
-Built natively on Android's `BluetoothHidDevice` API (`minSdk 28`), DroidPad HID registers a standard USB/Bluetooth HID Gamepad descriptor and streams 9-byte binary input reports directly over Bluetooth Classic.
+1. **Bluetooth Classic HID (`BLUETOOTH_HID`):** Zero-driver, zero-PC-software standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Windows, Linux, macOS, Steam, and Android TV.
+2. **Same-Wi-Fi Xbox 360 XInput Bridge (`WIFI_XINPUT`):** Ultra-low-latency UDP protocol over your local Wi-Fi network (`20-byte DP` input packets + `6-byte DR` bidirectional rumble feedback) paired with a lightweight Windows companion (`DroidPad-XInput-Bridge-win64.exe` + `ViGEmBus`) so every Windows/Game Pass/PC game sees a native **Xbox 360 (XInput)** controller with real dual-motor rumble.
 
-> **Keywords:** `Android Bluetooth HID Gamepad` · `Virtual Xbox Controller Android` · `Phone to PC Bluetooth Controller` · `Non-Root BluetoothHidDevice Gamepad` · `Steam Wireless Phone Gamepad`
-
----
-
-## Download Release APK
-
-Grab the signed release build directly from GitHub:
-
-- Go to the **[Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab (or [`release/DroidPad-HID-v1.0.0-release.apk`](release/DroidPad-HID-v1.0.0-release.apk)) and download **`DroidPad-HID-v1.0.0-release.apk`**.
-- Install on any Android 9.0+ device with Bluetooth hardware (`com.ismeetpandey.droidpad`).
+> **Keywords:** `Android Bluetooth HID Gamepad` · `Virtual Xbox 360 Controller Android` · `Wi-Fi XInput Bridge` · `Non-Root BluetoothHidDevice Gamepad` · `Gyro Aim Phone Controller`
 
 ---
 
-## Key Features
+## Downloads (v2.0.0)
 
-- **Zero PC Software / Zero Root:** Uses Android's built-in `BluetoothHidDevice` profile (`SUBCLASS2_GAMEPAD`)—your PC sees a genuine Bluetooth wireless gamepad.
-- **Zero-Allocation Hot Path:** Pre-allocated 9-byte report buffers (`HidReportEncoder.encodeInto`) with `NaN`/non-finite clamping and thread-safe `GET_REPORT` reply support.
-- **Multi-Touch OLED Gamepad Canvas:** Custom dark OLED `GamepadCanvasView` supporting simultaneous dual-stick tracking, 8-way D-pad hat switch, face buttons, L1/R1 bumpers, L2/R2 triggers, L3/R3 stick clicks, and Select/Home/Start controls.
-- **4 Hot-Swappable Controller Profiles:** Switch Bluetooth SDP identity, button labels, and UI accent colors on the fly via `ControllerProfile`.
-- **Configurable Radial Deadzone & Haptics:** Smooth radial stick deadzone rescaling (`5%`–`30%`, persisted via `PrefsStore`) and optional tactile vibration feedback.
-- **Foreground Service Stability:** `HidGamepadService` runs as a `connectedDevice` foreground service with a live Disconnect notification action and live report rate (`Hz`) HUD telemetry.
+Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
+
+| Component | File / Link | Platform | Notes |
+| :--- | :--- | :--- | :--- |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.0.0-release.apk`](release/DroidPad-HID-v2.0.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
+| **Windows XInput Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Optional for Bluetooth HID; required only for **Same-Wi-Fi Xbox 360 XInput + Rumble**. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
+
+See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## Architecture
+## What's New in v2.0 Pro Controls
+
+- **Dual Wireless Transports (`TransportMode`):** Switch seamlessly between **Bluetooth Classic HID** (`BLUETOOTH_HID`) and **Same-Wi-Fi XInput Bridge** (`WIFI_XINPUT`) from Settings or the in-canvas **Wireless Connection Overlay**.
+- **Instant-Launch UX:** Opens directly into the full-screen landscape controller (`GamepadActivity`) once permissions are granted (toggleable via **Instant-Launch** in Settings). Tap the top **Wireless HUD Pill** anytime to connect/switch hosts or adjust layouts without leaving the session.
+- **3 Distinct Control Layouts (`ControlLayout`):**
+  - `PRO_STANDARD` (**Pro Standard**): Dual floating sticks, 8-way D-pad, diamond face buttons, bumpers, and analog `L2`/`R2` triggers.
+  - `RACING_WHEEL` (**Racing Wheel**): Interactive steering wheel + tall analog Throttle (`R2`) / Brake (`L2`) vertical slide pedals & shift paddles.
+  - `ARCADE_FIGHTER` (**Arcade Fighter**): Oversized 8-way fight D-pad & 6-button arcade grid alongside analog `L2`/`R2` triggers.
+- **Floating Thumbsticks:** Touch anywhere inside the left or right stick quadrant to dynamically anchor the stick origin under your thumb (toggleable back to fixed-center sticks in Settings).
+- **Analog `L2`/`R2` Vertical Slide Triggers:** Slide vertically inside the `L2`/`R2` trigger bars (or tall Brake/Throttle pedals in `RACING_WHEEL`) for continuous `0%–100%` (`0–255`) analog trigger pressure.
+- **6-Axis Gyroscope (`GyroMode`) + One-Tap Recenter:**
+  - `OFF` (**Gyro Off**)
+  - `TILT_STEER` (**Tilt Steer**): Maps device roll (via `TYPE_GAME_ROTATION_VECTOR` / `TYPE_ROTATION_VECTOR` with display-rotation remapping) to **Left Stick X**.
+  - `GYRO_AIM` (**Gyro Aim**): Maps angular velocity (via `TYPE_GYROSCOPE`) to **Right Stick X/Y**.
+  - Includes configurable sensitivity (`50%–200%`), an on-canvas **Gyro** mode cycle pill, and a **Recenter** pill to zero the tilt baseline instantaneously.
+- **Physical Volume Key Shoulder Triggers:** Hardware **Volume Down** maps to **`L1` (`LB`)** and **Volume Up** maps to **`R1` (`RB`)** while playing (toggleable in Settings) for tactile physical bumper input.
+- **Bidirectional Xbox 360 Rumble (`RumbleController`):** In `WIFI_XINPUT` mode, in-game XInput rumble motor events (`largeMotor` / `smallMotor`) stream back to your phone's vibrator in real time.
+- **4 Hot-Swappable Controller Profiles (`ControllerProfile`):** `UNIVERSAL_XBOX`, `PLAYSTATION_STYLE`, `SWITCH_STYLE`, and `MOBILE_ARCADE` (SDP identities, button glyphs, and OLED accent palettes).
+
+---
+
+## Dual Wireless Architecture
 
 ```mermaid
 flowchart LR
-    MA["MainActivity (Pairing Console & Settings)"] -->|"Select Profile / Deadzone / Connect"| HGS["HidGamepadService (Foreground Service)"]
-    GA["GamepadActivity (Landscape Host)"] -->|"Hosts & Binds"| GCV["GamepadCanvasView (Multi-Touch Canvas)"]
+    MA["MainActivity (Settings & Pairing)"] -->|"Config / PrefsStore"| HGS["HidGamepadService (Foreground Service)"]
+    GA["GamepadActivity (Instant-Launch Landscape)"] -->|"Touch + Gyro + Volume Keys"| GCV["GamepadCanvasView (Pro / Racing / Arcade)"]
     GCV -->|"GamepadState"| HGS
-    HGS -->|"Transitions & Readiness"| HSM["HidStateMachine (Pure Kotlin FSM)"]
-    HGS -->|"Applies Deadzone & Clamping"| IM["InputMath (Radial Deadzone & Hat Angle)"]
-    IM -->|"Normalized Axes"| HRE["HidReportEncoder (9-Byte Packer)"]
-    CP["ControllerProfile (4 SDP Identities)"] -->|"SDP Settings & Labels"| HGS
-    CP -->|"Button Labels & Theme"| GCV
-    HD["HidDescriptors (HID Report Descriptor)"] -->|"9-Byte Layout"| HRE
-    HD -->|"SDP Descriptor"| BHD["BluetoothHidDevice (Android System Stack)"]
-    HGS -->|"sendReport / replyReport"| BHD
+    HGS -->|"BLUETOOTH_HID (9-Byte Report)"| BHD["BluetoothHidDevice (Android Stack)"]
+    HGS -->|"WIFI_XINPUT (20-Byte UDP :41892)"| WXT["WifiXInputTransport + WifiDiscoveryManager (:41891)"]
+    WXT <-->|"DP Input / DR Rumble (6-Byte UDP)"| PCR["pc-receiver (DroidPad-XInput-Bridge-win64.exe + ViGEmBus)"]
+    PCR -->|"Native Xbox 360 XInput + Motor Callbacks"| WIN["Windows Games / Steam / Game Pass"]
 ```
 
 ---
@@ -63,7 +74,9 @@ flowchart LR
 
 ---
 
-## 9-Byte HID Report Layout (`HidDescriptors`)
+## Wire Protocols
+
+### 1. Bluetooth Classic HID — 9-Byte Report (`HidDescriptors`)
 
 Each `sendReport(device, 1, payload)` call transmits **Report ID `1`** with a **9-byte** payload matching `HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR`:
 
@@ -78,29 +91,42 @@ Each `sendReport(device, 1, payload)` call transmits **Report ID `1`** with a **
 | `7` | `leftTrigger` | Unsigned 8-bit (`0..255`) | Left Trigger (`Usage Rx`) |
 | `8` | `rightTrigger` | Unsigned 8-bit (`0..255`) | Right Trigger (`Usage Ry`) |
 
+### 2. Same-Wi-Fi XInput Bridge — UDP Protocol (`WifiXInputProtocol`)
+
+- **LAN Discovery (UDP `41891`):** Phone sends `DROIDPAD_DISCOVER_V2`; PC receiver responds with `DROIDPAD_XINPUT_V2|<pc_name>|<udp_port>`.
+- **Input Datagram (`20 bytes` little-endian, UDP `41892`):** Magic `DP`, version `2`, flags (`0` input, `1` keepalive, `2` disconnect), `uint32 seq`, `uint16 XUSB_GAMEPAD` buttons, `int16 lx/ly/rx/ry` (`-32767..32767`), `uint8 lt/rt` (`0..255`).
+- **Rumble / Ack Datagram (`6 bytes` little-endian):** Magic `DR`, `uint8 largeMotor`, `uint8 smallMotor`, `uint16 seq`.
+
 ---
 
 ## Host Compatibility
 
 | Host Platform | Support Status | Notes |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (PC & Laptops)** | Supported | Pairs via Windows Bluetooth settings; recognized as standard HID gamepad. Use **Steam Input** for automatic XInput mapping in all Steam/PC games. |
-| **Linux (Ubuntu, Fedora, SteamOS / Arch)** | Supported | Native kernel `hid-generic` / `evdev` support; works out of the box with Steam, RetroArch, and SDL2 games. |
-| **macOS** | Supported | Standard HID gamepad recognized by macOS Game Controller framework and emulators. |
-| **Android TV / Secondary Android Device** | Supported | Pairs over Bluetooth Classic as a standard external gamepad. |
+| **Windows 10 / 11 (PC & Laptops)** | **Supported (BT HID + Wi-Fi XInput)** | Use **Same-Wi-Fi XInput Bridge** (`DroidPad-XInput-Bridge-win64.exe` + `ViGEmBus`) for native Xbox 360 XInput + rumble in all games, or pair via **Bluetooth Classic HID** with Steam Input for zero-PC-software play. |
+| **Linux (Ubuntu, Fedora, SteamOS / Arch)** | Supported (BT HID) | Native kernel `hid-generic` / `evdev` support over Bluetooth Classic; works out of the box with Steam, RetroArch, and SDL2 games. |
+| **macOS** | Supported (BT HID) | Standard HID gamepad recognized over Bluetooth Classic by macOS Game Controller framework and emulators. |
+| **Android TV / Secondary Android Device** | Supported (BT HID) | Pairs over Bluetooth Classic as a standard external gamepad. |
 | **iOS / iPadOS** | Partial / Limited | Generic non-MFi Bluetooth HID gamepads have restricted support on iOS depending on app/OS version. |
-| **Stock Physical PS4 / PS5 / Xbox / Switch Consoles** | **Not Supported Natively** | Stock consoles require proprietary vendor security handshakes or licensed chips that Android's public `BluetoothHidDevice` API does not provide. *(May work only via third-party USB Bluetooth receiver dongles such as Mayflash or 8BitDo adapters.)* |
+| **Stock Physical PS4 / PS5 / Xbox / Switch Consoles** | **Not Supported Natively** | Stock consoles require proprietary vendor security handshakes or licensed chips that Android's public `BluetoothHidDevice` API does not provide. *(May work only via third-party USB receiver dongles such as Mayflash or 8BitDo adapters.)* |
 
 ---
 
-## Quick Laptop Pairing Guide
+## Quick Start Guides
 
-1. **Install & Grant Permissions:** Open **DroidPad HID** on your phone and grant Bluetooth permissions (and Notifications on Android 13+).
-2. **Choose Profile:** Select **Universal Xbox** (recommended for Windows & Steam) or your preferred `ControllerProfile`.
-3. **Make Discoverable:** Tap **Make Discoverable** on the pairing console to advertise your phone over Bluetooth.
-4. **Pair on PC / Laptop:** Open Bluetooth settings on Windows/Linux/macOS, add a new Bluetooth device, and select your phone / SDP name (e.g., `DroidPad Xbox Wireless`).
-5. **Launch Gamepad:** Once status shows **`CONNECTED`** (or tap **Connect** next to a previously paired host), tap **Launch Gamepad** to enter the full-screen landscape controller.
-6. **Steam Input Tip:** In Steam, go to **Settings → Controller** and enable **Generic Gamepad Configuration Support** (or Steam Input) so any HID layout maps cleanly to in-game XInput prompts.
+### Option A: Same-Wi-Fi Xbox 360 XInput Bridge (Windows — Recommended for PC Games & Rumble)
+
+1. **One-Time Windows Driver:** Install **ViGEmBus** (`winget install Nefarius.ViGEmBus` or from [ViGEmBus Releases](https://github.com/nefarius/ViGEmBus/releases)).
+2. **Start PC Bridge:** Run `DroidPad-XInput-Bridge-win64.exe` (or double-click `pc-receiver/Run-DroidPad-XInput-Bridge.bat`) and allow UDP ports `41891` & `41892` on your Private Windows Firewall profile.
+3. **Connect from DroidPad:** Ensure phone and PC are on the same Wi-Fi network, tap the top **Wireless HUD Pill** (or open Settings), select **Same-Wi-Fi XInput Bridge**, and tap your discovered PC (or enter its IP/port).
+4. **Play:** Games immediately detect a native Xbox 360 controller with dual-motor rumble.
+
+### Option B: Zero-Software Bluetooth Classic HID (Windows / Linux / macOS / Android TV)
+
+1. **Install & Grant Permissions:** Open **DroidPad** and grant Bluetooth permissions (and Notifications on Android 13+).
+2. **Select Profile & Transport:** Choose **Bluetooth Classic HID** and pick **Universal Xbox** (or your preferred `ControllerProfile`).
+3. **Make Discoverable & Pair:** Tap **Make Discoverable** on the phone, then add the device in your PC's Bluetooth settings (e.g., `DroidPad Xbox Wireless`).
+4. **Steam Input Tip:** In Steam, enable **Generic Gamepad Configuration Support** (or Steam Input) under **Settings → Controller** for automatic XInput prompts.
 
 ---
 
@@ -110,20 +136,21 @@ Each `sendReport(device, 1, payload)` call transmits **Report ID `1`** with a **
 | :--- | :--- | :--- |
 | `BLUETOOTH` / `BLUETOOTH_ADMIN` | Android 9–11 (`maxSdkVersion="30"`) | Legacy Bluetooth adapter & discoverability control. |
 | `BLUETOOTH_CONNECT`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_SCAN` | Android 12+ (`neverForLocation`) | Registering the HID SDP profile, connecting to paired hosts, and advertising discoverability—**no location permission required**. |
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` | All supported versions | Same-Wi-Fi XInput UDP transport and LAN host discovery (`41891`/`41892`) without location permissions. |
 | `POST_NOTIFICATIONS` | Android 13+ | Displays the persistent foreground service notification with a quick **Disconnect** action. |
-| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Android 9+ / 14+ | Keeps the Bluetooth HID link alive while playing or briefly switching apps. |
-| `VIBRATE` | All supported versions | Optional tactile feedback when pressing on-screen buttons. |
+| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Android 9+ / 14+ | Keeps the Bluetooth HID / Wi-Fi XInput link alive while playing or briefly switching apps. |
+| `VIBRATE` | All supported versions | Tactile UI haptics and bidirectional Xbox 360 rumble motor feedback. |
 
 ---
 
-## Build From Source
+## Build & Test From Source
 
 ### Prerequisites
 
-- **JDK 17**
-- **Android SDK 34** (`compileSdk = 34`, `buildToolsVersion = "34.0.0"`)
+- **Android App:** JDK 17, Android SDK 34 (`compileSdk = 34`, `buildToolsVersion = "34.0.0"`)
+- **PC Receiver (`pc-receiver/`):** Python 3.12+ (plus `ViGEmBus` on Windows for live XInput output; offline `pytest` suite requires no drivers)
 
-### Run Unit Tests & Build APKs
+### Run Android Tests & Build APKs
 
 ```bash
 git clone https://github.com/ismeetpandey/droidpad-bluetooth-gamepad.git
@@ -135,6 +162,20 @@ On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat testDebugUnitTest assembleDebug --console=plain
+```
+
+### Run PC Receiver Tests & Build Windows Executable
+
+```powershell
+pip install -r pc-receiver/requirements-dev.txt
+pytest pc-receiver/tests -v
+```
+
+To package the standalone Windows `.exe` locally:
+
+```powershell
+pip install -r pc-receiver/requirements.txt -r pc-receiver/requirements-dev.txt
+pyinstaller --onefile --console --collect-all vgamepad --name DroidPad-XInput-Bridge-win64 --paths pc-receiver pc-receiver/receiver.py
 ```
 
 ### Signed Release Builds
