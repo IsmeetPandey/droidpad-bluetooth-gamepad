@@ -603,7 +603,7 @@ class MainActivity : Activity() {
         prefs.autoBestMetadataEnabled = true
         prefs.profile = ControllerProfile.UNIVERSAL_XBOX
         highlightSelectedProfile(ControllerProfile.UNIVERSAL_XBOX)
-        hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX)
+        hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX, reconnectHost = true)
         renderIdleBroadcastBadge(ControllerProfile.UNIVERSAL_XBOX)
     }
 
@@ -613,7 +613,7 @@ class MainActivity : Activity() {
         }
         prefs.profile = profile
         highlightSelectedProfile(profile)
-        hidService?.setProfile(profile)
+        hidService?.setProfile(profile, reconnectHost = true)
     }
 
     private fun selectLayout(layout: ControlLayout) {
@@ -1227,7 +1227,7 @@ class MainActivity : Activity() {
     }
 
     private fun startHidForegroundServiceIfPermitted() {
-        if (!hasBluetoothConnectPermission() && !hasWifiMulticastPermission()) return
+        if (!canStartActiveTransport()) return
         runCatching {
             ContextCompat.startForegroundService(this, Intent(this, HidGamepadService::class.java))
         }

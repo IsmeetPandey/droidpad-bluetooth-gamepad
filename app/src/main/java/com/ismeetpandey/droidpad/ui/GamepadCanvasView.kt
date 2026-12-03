@@ -52,6 +52,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         const val ICON_RECENTER = "\u21BB"
         const val ICON_SETTINGS = "\u2699"
         const val ICON_EXIT = "\u2715"
+        const val AXIS_EMIT_EPSILON = 0.002f
     }
 
     private class ButtonControl(
@@ -501,10 +502,14 @@ class GamepadCanvasView @JvmOverloads constructor(
         addRoundButton(GamepadButtons.BIT_WEST, faceCenterX - faceOffset, faceCenterY, faceBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
         addRoundButton(GamepadButtons.BIT_NORTH, faceCenterX, faceCenterY - faceOffset, faceBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
 
-        // L3 & R3 buttons above inner stick rims
+        // L3 & R3 placed cleanly above floating stick quadrants in the upper-inner pockets
         val thumbR = unit * 0.43f
-        addRoundButton(GamepadButtons.BIT_L3, restLeftCenterX + stickOuterRadius * 0.95f, restLeftCenterY - stickOuterRadius * 0.95f, thumbR, { "L3" }, { it.secondaryColorHex })
-        addRoundButton(GamepadButtons.BIT_R3, restRightCenterX - stickOuterRadius * 0.95f, restRightCenterY - stickOuterRadius * 0.95f, thumbR, { "R3" }, { it.secondaryColorHex })
+        val sysRowY = topMargin + unit * 0.80f + unit * 0.28f + unit * 0.30f
+        val sysHalfOuter = unit * 1.32f * 1.75f
+        val leftPocketCenter = ((trigMarginX + trigW) + (wf * 0.50f - sysHalfOuter)) * 0.5f
+        val rightPocketCenter = ((wf * 0.50f + sysHalfOuter) + (wf - trigMarginX - trigW)) * 0.5f
+        addRoundButton(GamepadButtons.BIT_L3, leftPocketCenter, sysRowY, thumbR, { "L3" }, { it.secondaryColorHex })
+        addRoundButton(GamepadButtons.BIT_R3, rightPocketCenter, sysRowY, thumbR, { "R3" }, { it.secondaryColorHex })
     }
 
     private fun buildRacingWheelLayout(
@@ -996,6 +1001,7 @@ class GamepadCanvasView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                var needsButtonMaskRebuild = false
                 for (p in 0 until event.pointerCount) {
                     val pointerId = event.getPointerId(p)
                     val slot = findPointerSlot(pointerId)
@@ -1012,7 +1018,21 @@ class GamepadCanvasView @JvmOverloads constructor(
                             pointerMovedBeyondSlop[slot] = true
                         }
                     }
-                    handlePointerMove(slot)
+                    if (pointerZones[slot] == ZONE_BUTTON) {
+                        val nextBit = hitTestPlayableButtonBit(x, y)
+                        if (nextBit != pointerBits[slot]) {
+                            pointerBits[slot] = nextBit
+                            needsButtonMaskRebuild = true
+                            if (nextBit >= 0) {
+                                onHapticTick?.invoke()
+                            }
+                        }
+                    } else {
+                        handlePointerMove(slot)
+                    }
+                }
+                if (needsButtonMaskRebuild) {
+                    rebuildTouchButtonsMaskFromSlots()
                 }
             }
 
@@ -1078,23 +1098,39 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
 
     private fun anchorFloatingLeftStick(x: Float, y: Float) {
-        val margin = unitSize * 0.25f
-        val minX = max(margin + stickOuterRadius * 0.7f, leftStickZoneRect.left + stickOuterRadius * 0.45f)
-        val maxX = min(width - margin - stickOuterRadius, leftStickZoneRect.right - stickOuterRadius * 0.25f)
-        val minY = max(hudConnRect.bottom + stickOuterRadius * 0.8f, leftStickZoneRect.top + stickOuterRadius * 0.35f)
-        val maxY = height - margin - stickOuterRadius * 0.75f
-        activeLeftAnchorX = x.coerceIn(min(minX, maxX), max(minX, maxX))
-        activeLeftAnchorY = y.coerceIn(min(minY, maxY), max(minY, maxY))
+        val margin = stickKnobRadius + unitSize * 0.12f
+        val minX = margin.coerceAtMost(width * 0.5f)
+        val maxX = max(minX, width - margin)
+        val minY = max(hudConnRect.bottom + stickKnobRadius * 0.8f, margin)
+        val maxY = max(minY, height - margin)
+        activeLeftAnchorX = x.coerceIn(minX, maxX)
+        activeLeftAnchorY = y.coerceIn(minY, maxY)
     }
 
     private fun anchorFloatingRightStick(x: Float, y: Float) {
-        val margin = unitSize * 0.25f
-        val minX = max(margin + stickOuterRadius, rightStickZoneRect.left + stickOuterRadius * 0.35f)
-        val maxX = min(width - margin - stickOuterRadius, rightStickZoneRect.right - stickOuterRadius * 0.35f)
-        val minY = max(hudConnRect.bottom + stickOuterRadius * 0.8f, rightStickZoneRect.top + stickOuterRadius * 0.35f)
-        val maxY = height - margin - stickOuterRadius * 0.75f
-        activeRightAnchorX = x.coerceIn(min(minX, maxX), max(minX, maxX))
-        activeRightAnchorY = y.coerceIn(min(minY, maxY), max(minY, maxY))
+        val margin = stickKnobRadius + unitSize * 0.12f
+        val minX = margin.coerceAtMost(width * 0.5f)
+        val maxX = max(minX, width - margin)
+        val minY = max(hudConnRect.bottom + stickKnobRadius * 0.8f, margin)
+        val maxY = max(minY, height - margin)
+        activeRightAnchorX = x.coerceIn(minX, maxX)
+        activeRightAnchorY = y.coerceIn(minY, maxY)
+    }
+
+    private fun hitTestPlayableButtonBit(x: Float, y: Float): Int {
+        for (i in 0 until buttons.size) {
+            val btn = buttons[i]
+            val inside = if (btn.isRound) {
+                val r = btn.rect.width() * 0.5f
+                val dx = x - btn.rect.centerX()
+                val dy = y - btn.rect.centerY()
+                (dx * dx + dy * dy) <= (r * r)
+            } else {
+                btn.rect.contains(x, y)
+            }
+            if (inside) return btn.bit
+        }
+        return -1
     }
 
     private fun hitTest(x: Float, y: Float) {
@@ -1123,13 +1159,11 @@ class GamepadCanvasView @JvmOverloads constructor(
             return
         }
 
-        for (i in 0 until buttons.size) {
-            val btn = buttons[i]
-            if (btn.rect.contains(x, y)) {
-                hitZone = ZONE_BUTTON
-                hitBit = btn.bit
-                return
-            }
+        val matchedBtnBit = hitTestPlayableButtonBit(x, y)
+        if (matchedBtnBit >= 0) {
+            hitZone = ZONE_BUTTON
+            hitBit = matchedBtnBit
+            return
         }
 
         if (leftTriggerRect.contains(x, y)) {
@@ -1335,10 +1369,60 @@ class GamepadCanvasView @JvmOverloads constructor(
         normOutY = (dy / mag) * clamped
     }
 
+    private fun rebuildTouchButtonsMaskFromSlots() {
+        var mask = 0
+        for (slot in 0 until MAX_POINTERS) {
+            if (pointerIds[slot] != -1 && pointerZones[slot] == ZONE_BUTTON) {
+                val bit = pointerBits[slot]
+                if (bit >= 0) mask = mask or (1 shl bit)
+            }
+        }
+        touchButtonsMask = mask
+    }
+
+    private fun applyDeadzoneInto(rawX: Float, rawY: Float, dz: Float) {
+        if (!rawX.isFinite() || !rawY.isFinite()) {
+            normOutX = 0f
+            normOutY = 0f
+            return
+        }
+        val mag = hypot(rawX.toDouble(), rawY.toDouble()).toFloat()
+        if (!mag.isFinite() || mag <= dz || mag <= 1e-6f) {
+            normOutX = 0f
+            normOutY = 0f
+            return
+        }
+        val clampedMag = min(mag, 1f)
+        val scaled = ((clampedMag - dz) / (1f - dz)).coerceIn(0f, 1f)
+        normOutX = (rawX / mag) * scaled
+        normOutY = (rawY / mag) * scaled
+    }
+
+    private fun axisDiffers(next: Float, prev: Float): Boolean =
+        (next == 0f && prev != 0f) || abs(next - prev) >= AXIS_EMIT_EPSILON
+
     private fun emitStateIfChanged(force: Boolean) {
-        val mergedLeftX = GyroMath.mergeStickAxis(leftStickX, extGyroLeftX)
-        val mergedRightX = GyroMath.mergeStickAxis(rightStickX, extGyroRightX)
-        val mergedRightY = GyroMath.mergeStickAxis(rightStickY, extGyroRightY)
+        val touchLx: Float
+        val touchLy: Float
+        val touchRx: Float
+        val touchRy: Float
+        if (gyroMode != GyroMode.OFF) {
+            applyDeadzoneInto(leftStickX, leftStickY, deadzone)
+            touchLx = normOutX
+            touchLy = normOutY
+            applyDeadzoneInto(rightStickX, rightStickY, deadzone)
+            touchRx = normOutX
+            touchRy = normOutY
+        } else {
+            touchLx = leftStickX
+            touchLy = leftStickY
+            touchRx = rightStickX
+            touchRy = rightStickY
+        }
+
+        val mergedLeftX = GyroMath.mergeStickAxis(touchLx, extGyroLeftX)
+        val mergedRightX = GyroMath.mergeStickAxis(touchRx, extGyroRightX)
+        val mergedRightY = GyroMath.mergeStickAxis(touchRy, extGyroRightY)
         val mergedLeftTrig = max(touchLeftTrigger, extKeyLeftTrigger)
         val mergedRightTrig = max(touchRightTrigger, extKeyRightTrigger)
         var mergedButtons = touchButtonsMask or extKeyButtonsMask
@@ -1348,12 +1432,12 @@ class GamepadCanvasView @JvmOverloads constructor(
         val changed = !hasEmittedOnce ||
             mergedButtons != lastEmittedButtons ||
             currentHat != lastEmittedHat ||
-            mergedLeftX != lastEmittedLeftX ||
-            leftStickY != lastEmittedLeftY ||
-            mergedRightX != lastEmittedRightX ||
-            mergedRightY != lastEmittedRightY ||
-            mergedLeftTrig != lastEmittedLeftTrig ||
-            mergedRightTrig != lastEmittedRightTrig
+            axisDiffers(mergedLeftX, lastEmittedLeftX) ||
+            axisDiffers(touchLy, lastEmittedLeftY) ||
+            axisDiffers(mergedRightX, lastEmittedRightX) ||
+            axisDiffers(mergedRightY, lastEmittedRightY) ||
+            axisDiffers(mergedLeftTrig, lastEmittedLeftTrig) ||
+            axisDiffers(mergedRightTrig, lastEmittedRightTrig)
 
         if (!force && !changed) return
 
@@ -1361,7 +1445,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         lastEmittedButtons = mergedButtons
         lastEmittedHat = currentHat
         lastEmittedLeftX = mergedLeftX
-        lastEmittedLeftY = leftStickY
+        lastEmittedLeftY = touchLy
         lastEmittedRightX = mergedRightX
         lastEmittedRightY = mergedRightY
         lastEmittedLeftTrig = mergedLeftTrig
@@ -1372,7 +1456,7 @@ class GamepadCanvasView @JvmOverloads constructor(
                 buttonsMask = mergedButtons,
                 hatSwitch = currentHat,
                 leftX = mergedLeftX,
-                leftY = leftStickY,
+                leftY = touchLy,
                 rightX = mergedRightX,
                 rightY = mergedRightY,
                 leftTrigger = mergedLeftTrig,

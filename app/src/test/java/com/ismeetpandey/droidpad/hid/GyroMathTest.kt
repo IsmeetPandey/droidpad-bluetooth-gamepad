@@ -125,4 +125,25 @@ class GyroMathTest {
             GyroMath.tiltRemapAxes(4)
         )
     }
+
+    @Test
+    fun computeGyroAim_filtersRestingMemsNoiseWhilePreservingSlowAim() {
+        val (noiseX, noiseY) = GyroMath.computeGyroAim(
+            gyroXRadPerSec = 0.02f,
+            gyroYRadPerSec = -0.03f,
+            displayRotation = 0,
+            sensitivity = 1.0f
+        )
+        assertEquals(0f, noiseX, 1e-5f)
+        assertEquals(0f, noiseY, 1e-5f)
+
+        val (slowX, slowY) = GyroMath.computeGyroAim(
+            gyroXRadPerSec = 0.25f,
+            gyroYRadPerSec = 0f,
+            displayRotation = 0,
+            sensitivity = 1.0f
+        )
+        assertEquals(0.25f / 3.5f, slowX, 1e-4f)
+        assertEquals(0f, slowY, 1e-5f)
+    }
 }

@@ -114,4 +114,7 @@ class WifiXInputStateMachine {
 
     fun canSendReports(): Boolean =
         connectedHost != null && (state == WifiConnectionState.CONNECTING || state == WifiConnectionState.CONNECTED)
+
+    fun isConnectedForTelemetry(): Boolean =
+        connectedHost != null && state == WifiConnectionState.CONNECTED
 }

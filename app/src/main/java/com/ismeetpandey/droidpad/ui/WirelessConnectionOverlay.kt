@@ -207,7 +207,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 it.profile = ControllerProfile.UNIVERSAL_XBOX
             }
             highlightProfile(ControllerProfile.UNIVERSAL_XBOX)
-            hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX)
+            hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX, reconnectHost = true)
             onProfileChanged?.invoke(ControllerProfile.UNIVERSAL_XBOX)
         }
         btnOverlayProfileXbox.setOnClickListener { selectProfile(ControllerProfile.UNIVERSAL_XBOX) }
@@ -252,6 +252,10 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
     fun close() {
         if (visibility != View.VISIBLE) return
+        etManualIp.clearFocus()
+        etManualPort.clearFocus()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+        imm?.hideSoftInputFromWindow(windowToken, 0)
         visibility = View.GONE
         hidService?.stopWifiDiscovery()
         onCloseRequested?.invoke()
@@ -620,7 +624,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         }
         prefs?.profile = profile
         highlightProfile(profile)
-        hidService?.setProfile(profile)
+        hidService?.setProfile(profile, reconnectHost = true)
         onProfileChanged?.invoke(profile)
     }
 

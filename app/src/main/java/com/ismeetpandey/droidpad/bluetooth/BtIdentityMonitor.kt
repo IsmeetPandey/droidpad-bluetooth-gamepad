@@ -25,6 +25,9 @@ class BtIdentityMonitor {
     var cycleOffObserved: Boolean = false
         private set
 
+    var startupCycleGraceActive: Boolean = false
+        private set
+
     var pendingReconnectAddress: String? = null
         private set
 
@@ -36,10 +39,20 @@ class BtIdentityMonitor {
         activeOrLastAddress: String?,
         verifiedNamesMatch: Boolean
     ): BtIdentityHealth {
-        val namesMatch = !readBackName.isNullOrBlank() && readBackName == expectedName
-        if (!success || !namesMatch) {
+        if (!success) {
             health = BtIdentityHealth.OEM_RENAME_BLOCKED
             cycleOffObserved = false
+            startupCycleGraceActive = false
+            capturePendingAddress(activeOrLastAddress)
+            return health
+        }
+
+        val namesMatch = !readBackName.isNullOrBlank() && readBackName == expectedName
+        if (!namesMatch) {
+            // Async setName() grace: wait for ACTION_LOCAL_NAME_CHANGED or 1200ms verification timeout
+            // before concluding OEM_RENAME_BLOCKED, preserving cycleOffObserved if mid-cycle.
+            health = BtIdentityHealth.APPLYING
+            startupCycleGraceActive = true
             capturePendingAddress(activeOrLastAddress)
             return health
         }
@@ -47,14 +60,49 @@ class BtIdentityMonitor {
         if (verifiedNamesMatch) {
             health = BtIdentityHealth.VERIFIED_CONTROLLER
             cycleOffObserved = false
+            startupCycleGraceActive = false
             return health
         }
 
         if (cycleOffObserved || !wasRadioAlreadyOn) {
             health = BtIdentityHealth.APPLYING
+            startupCycleGraceActive = true
             return health
         }
 
+        health = BtIdentityHealth.NEEDS_BT_CYCLE
+        startupCycleGraceActive = false
+        capturePendingAddress(activeOrLastAddress)
+        return health
+    }
+
+    fun verifyPendingRenameTimeout(
+        observedName: String?,
+        expectedName: String,
+        verifiedNamesMatch: Boolean,
+        wasRadioAlreadyOn: Boolean,
+        activeOrLastAddress: String?
+    ): BtIdentityHealth {
+        startupCycleGraceActive = false
+        if (health != BtIdentityHealth.APPLYING) {
+            return health
+        }
+        val namesMatch = !observedName.isNullOrBlank() && observedName == expectedName
+        if (!namesMatch) {
+            health = BtIdentityHealth.OEM_RENAME_BLOCKED
+            cycleOffObserved = false
+            capturePendingAddress(activeOrLastAddress)
+            return health
+        }
+        if (verifiedNamesMatch) {
+            health = BtIdentityHealth.VERIFIED_CONTROLLER
+            cycleOffObserved = false
+            return health
+        }
+        if (cycleOffObserved || !wasRadioAlreadyOn) {
+            health = BtIdentityHealth.APPLYING
+            return health
+        }
         health = BtIdentityHealth.NEEDS_BT_CYCLE
         capturePendingAddress(activeOrLastAddress)
         return health
@@ -77,25 +125,42 @@ class BtIdentityMonitor {
             ) {
                 health = BtIdentityHealth.AWAITING_BT_ON
                 cycleOffObserved = true
+                startupCycleGraceActive = true
             } else {
                 health = BtIdentityHealth.BT_OFF
                 cycleOffObserved = false
+                startupCycleGraceActive = false
             }
             return health
         }
 
         val matches = !newName.isNullOrBlank() && newName == expectedName
         if (!matches) {
+            // Preserve cycleOffObserved and APPLYING when startup/recovery ACTION_LOCAL_NAME_CHANGED
+            // emits the old phone name during an active OFF->ON cycle or pending async setName().
+            if ((cycleOffObserved || startupCycleGraceActive) &&
+                (health == BtIdentityHealth.APPLYING || health == BtIdentityHealth.AWAITING_BT_ON)
+            ) {
+                health = BtIdentityHealth.APPLYING
+                capturePendingAddress(activeOrLastAddress)
+                return health
+            }
             if (health != BtIdentityHealth.OEM_RENAME_BLOCKED) {
                 health = BtIdentityHealth.NEEDS_BT_CYCLE
             }
             cycleOffObserved = false
+            startupCycleGraceActive = false
             capturePendingAddress(activeOrLastAddress)
             return health
         }
 
         // Preserve NEEDS_BT_CYCLE when setName() echoes the expected name while BT stays ON.
-        if (health == BtIdentityHealth.OEM_RENAME_BLOCKED) {
+        if (health == BtIdentityHealth.NEEDS_BT_CYCLE) {
+            return health
+        }
+        // Preserve cycleOffObserved and keep APPLYING until onEnvironmentUpdated(..., isAppRegistered = true)
+        // promotes to VERIFIED_CONTROLLER.
+        if (health != BtIdentityHealth.VERIFIED_CONTROLLER) {
             health = BtIdentityHealth.APPLYING
         }
         return health
@@ -113,6 +178,7 @@ class BtIdentityMonitor {
         if (!isBluetoothMode || !spoofEnabled || !hasPermission) {
             health = BtIdentityHealth.DISABLED
             cycleOffObserved = false
+            startupCycleGraceActive = false
             pendingReconnectAddress = null
             return health
         }
@@ -124,9 +190,11 @@ class BtIdentityMonitor {
             ) {
                 health = BtIdentityHealth.AWAITING_BT_ON
                 cycleOffObserved = true
+                startupCycleGraceActive = true
             } else {
                 health = BtIdentityHealth.BT_OFF
                 cycleOffObserved = false
+                startupCycleGraceActive = false
             }
             return health
         }
@@ -139,6 +207,7 @@ class BtIdentityMonitor {
                     if (isAppRegistered) {
                         health = BtIdentityHealth.VERIFIED_CONTROLLER
                         cycleOffObserved = false
+                        startupCycleGraceActive = false
                     } else {
                         health = BtIdentityHealth.APPLYING
                     }
@@ -151,13 +220,17 @@ class BtIdentityMonitor {
                 if (namesMatch && isAppRegistered) {
                     health = BtIdentityHealth.VERIFIED_CONTROLLER
                     cycleOffObserved = false
+                    startupCycleGraceActive = false
                 } else {
                     health = BtIdentityHealth.APPLYING
+                    startupCycleGraceActive = true
                 }
             }
             BtIdentityHealth.VERIFIED_CONTROLLER -> {
                 if (!namesMatch && !observedName.isNullOrBlank()) {
                     health = BtIdentityHealth.NEEDS_BT_CYCLE
+                    cycleOffObserved = false
+                    startupCycleGraceActive = false
                 } else if (!isAppRegistered) {
                     health = BtIdentityHealth.APPLYING
                 }
@@ -169,6 +242,7 @@ class BtIdentityMonitor {
                     if (isAppRegistered) {
                         health = BtIdentityHealth.VERIFIED_CONTROLLER
                         cycleOffObserved = false
+                        startupCycleGraceActive = false
                     } else {
                         health = BtIdentityHealth.APPLYING
                     }

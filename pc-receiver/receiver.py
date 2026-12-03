@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
+import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 from typing import Callable, Optional, Protocol, Tuple
@@ -20,6 +24,105 @@ from protocol import (
 )
 
 Address = Tuple[str, int]
+
+
+def discover_local_ipv4_and_broadcasts() -> Tuple[list[str], list[str]]:
+    """Return (local_ipv4_addresses, broadcast_targets) using stdlib network introspection."""
+    local_ips: list[str] = []
+    seen_ips: set[str] = set()
+    broadcasts: list[str] = []
+    seen_bcasts: set[str] = set()
+
+    def _add_ip(ip_str: str) -> None:
+        try:
+            ip_obj = ipaddress.IPv4Address(ip_str.strip())
+        except ValueError:
+            return
+        if ip_obj.is_loopback or ip_obj.is_unspecified or ip_obj.is_link_local or ip_obj.is_multicast:
+            return
+        text = str(ip_obj)
+        if text not in seen_ips:
+            seen_ips.add(text)
+            local_ips.append(text)
+
+    def _add_bcast(addr_str: str) -> None:
+        try:
+            ip_obj = ipaddress.IPv4Address(addr_str.strip())
+        except ValueError:
+            return
+        text = str(ip_obj)
+        if text not in seen_bcasts:
+            seen_bcasts.add(text)
+            broadcasts.append(text)
+
+    # 1. UDP route probe (no packets transmitted)
+    for probe_target in (("8.8.8.8", 80), ("192.168.1.1", 80), ("10.0.0.1", 80)):
+        sock: Optional[socket.socket] = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.connect(probe_target)
+            _add_ip(sock.getsockname()[0])
+        except OSError:
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    # 2. Hostname resolution
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            if info and len(info) >= 5 and info[4]:
+                _add_ip(info[4][0])
+    except OSError:
+        pass
+
+    # 3. Windows ipconfig subnet mask parsing for accurate directed broadcasts
+    ips_with_exact_mask: set[str] = set()
+    if sys.platform.startswith("win"):
+        try:
+            proc = subprocess.run(
+                ["ipconfig"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            current_ip: Optional[str] = None
+            for line in proc.stdout.splitlines():
+                ip_match = re.search(r"IPv4[^:]*:\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", line)
+                if ip_match:
+                    current_ip = ip_match.group(1)
+                    _add_ip(current_ip)
+                    continue
+                mask_match = re.search(r"Subnet Mask[^:]*:\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", line)
+                if mask_match and current_ip:
+                    mask_str = mask_match.group(1)
+                    try:
+                        net = ipaddress.IPv4Network(f"{current_ip}/{mask_str}", strict=False)
+                        if not net.network_address.is_loopback and not net.network_address.is_link_local:
+                            _add_bcast(str(net.broadcast_address))
+                            ips_with_exact_mask.add(current_ip)
+                    except ValueError:
+                        pass
+                    current_ip = None
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    # 4. Fallback /24 directed broadcasts for any remaining local IPv4s
+    for ip_str in local_ips:
+        if ip_str in ips_with_exact_mask:
+            continue
+        try:
+            net = ipaddress.IPv4Network(f"{ip_str}/24", strict=False)
+            _add_bcast(str(net.broadcast_address))
+        except ValueError:
+            pass
+
+    _add_bcast("255.255.255.255")
+    return local_ips, broadcasts
 
 
 class XInputBackend(Protocol):
@@ -100,12 +203,14 @@ class DroidPadReceiver:
         discovery_port: int = DISCOVERY_PORT,
         timeout_sec: float = 3.0,
         send_udp: Optional[Callable[[bytes, Address], None]] = None,
+        bind_host: str = "0.0.0.0",
     ) -> None:
         self.backend = backend
         self.pc_name = pc_name or socket.gethostname() or "DroidPad-PC"
         self.data_port = data_port
         self.discovery_port = discovery_port
         self.timeout_sec = timeout_sec
+        self.bind_host = bind_host
 
         self._lock = threading.Lock()
         self._client_addr: Optional[Address] = None
@@ -115,12 +220,17 @@ class DroidPadReceiver:
         self._small_motor: int = 0
         self._ack_seq: int = 0
         self._running = False
+        self._ready_event = threading.Event()
+        self._broadcast_targets: list[str] = ["255.255.255.255"]
 
         self._data_sock: Optional[socket.socket] = None
         self._disc_sock: Optional[socket.socket] = None
         self._send_udp_override = send_udp
 
         self.backend.set_rumble_callback(self._on_rumble_from_backend)
+
+    def wait_ready(self, timeout: float = 5.0) -> bool:
+        return self._ready_event.wait(timeout=timeout)
 
     def _emit_udp(self, payload: bytes, addr: Address) -> None:
         if self._send_udp_override is not None:
@@ -212,26 +322,41 @@ class DroidPadReceiver:
     def serve_forever(self) -> None:
         try:
             self._data_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self._data_sock.bind(("0.0.0.0", self.data_port))
+            self._data_sock.bind((self.bind_host, self.data_port))
             self._data_sock.settimeout(0.25)
 
             self._disc_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self._disc_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             self._disc_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            self._disc_sock.bind(("0.0.0.0", self.discovery_port))
+            self._disc_sock.bind((self.bind_host, self.discovery_port))
             self._disc_sock.settimeout(0.5)
 
+            if hasattr(self._data_sock, "getsockname"):
+                self.data_port = self._data_sock.getsockname()[1]
+            if hasattr(self._disc_sock, "getsockname"):
+                self.discovery_port = self._disc_sock.getsockname()[1]
+
+            local_ips, broadcast_targets = discover_local_ipv4_and_broadcasts()
+            self._broadcast_targets = broadcast_targets
+
             self._running = True
+            self._ready_event.set()
             disc_thread = threading.Thread(target=self._discovery_loop, daemon=True)
             disc_thread.start()
 
+            ips_label = ", ".join(local_ips) if local_ips else "unknown"
             print(f"[DroidPad XInput Bridge] Ready as '{self.pc_name}' on UDP :{self.data_port} (discovery :{self.discovery_port})")
+            print(f"[DroidPad XInput Bridge] Local PC LAN IPv4: {ips_label}")
             while self._running:
                 try:
                     data, addr = self._data_sock.recvfrom(256)
                     self.process_data_datagram(data, addr)
                 except socket.timeout:
                     pass
+                except OSError:
+                    if not self._running:
+                        break
+                    raise
                 self.check_timeout()
         finally:
             self.stop()
@@ -242,10 +367,11 @@ class DroidPadReceiver:
         while self._running and self._disc_sock is not None:
             now = time.monotonic()
             if now - last_bcast >= 1.5:
-                try:
-                    self._disc_sock.sendto(beacon, ("255.255.255.255", self.discovery_port))
-                except OSError:
-                    pass
+                for target_ip in self._broadcast_targets:
+                    try:
+                        self._disc_sock.sendto(beacon, (target_ip, self.discovery_port))
+                    except OSError:
+                        pass
                 last_bcast = now
             try:
                 data, addr = self._disc_sock.recvfrom(256)
@@ -258,6 +384,7 @@ class DroidPadReceiver:
 
     def stop(self) -> None:
         self._running = False
+        self._ready_event.clear()
         for sock in (self._data_sock, self._disc_sock):
             if sock is not None:
                 try:

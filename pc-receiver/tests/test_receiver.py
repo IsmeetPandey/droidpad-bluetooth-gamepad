@@ -192,3 +192,88 @@ def test_serve_forever_cleans_up_sockets_and_backend_on_bind_failure(monkeypatch
     assert rx._data_sock is None
     assert rx._disc_sock is None
     assert backend.closed is True
+
+
+def test_discover_local_ipv4_and_broadcasts_returns_valid_addresses():
+    local_ips, broadcast_targets = receiver_mod.discover_local_ipv4_and_broadcasts()
+    assert "255.255.255.255" in broadcast_targets
+    assert all(isinstance(ip, str) and "." in ip for ip in local_ips)
+    assert all(isinstance(addr, str) and "." in addr for addr in broadcast_targets)
+
+
+def test_udp_loopback_end_to_end_discovery_input_ack_and_rumble():
+    import threading
+    import time
+
+    backend = FakeXInputBackend()
+    rx = DroidPadReceiver(
+        backend=backend,
+        pc_name="LOOPBACK-PC",
+        data_port=0,
+        discovery_port=0,
+        timeout_sec=3.0,
+        bind_host="127.0.0.1",
+    )
+
+    thread = threading.Thread(target=rx.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert rx.wait_ready(timeout=3.0)
+        assert rx.data_port > 0
+        assert rx.discovery_port > 0
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            client.settimeout(2.0)
+
+            # 1. Discovery probe -> beacon reply
+            client.sendto(b"DROIDPAD_DISCOVER_V2", ("127.0.0.1", rx.discovery_port))
+            beacon_data, _ = client.recvfrom(256)
+            assert beacon_data.decode("utf-8") == f"DROIDPAD_XINPUT_V2|LOOPBACK-PC|{rx.data_port}"
+
+            # 2. Send real 20-byte DP packet -> backend receives exact decoded state + DR ack returned
+            dp = struct.pack(
+                "<2sBBIHhhhhBB",
+                b"DP",
+                PACKET_VERSION,
+                FLAG_INPUT,
+                1,
+                0x1234,
+                10000,
+                -12000,
+                5000,
+                -5000,
+                180,
+                240,
+            )
+            client.sendto(dp, ("127.0.0.1", rx.data_port))
+            ack_data, _ = client.recvfrom(64)
+            magic, large, small, seq = struct.unpack("<2sBBH", ack_data)
+            assert magic == b"DR"
+            assert large == 0
+            assert small == 0
+            assert seq == 1
+
+            # Wait briefly for backend apply_input if needed
+            deadline = time.monotonic() + 1.0
+            while not backend.applied and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(backend.applied) == 1
+            pkt = backend.applied[0]
+            assert pkt.buttons == 0x1234
+            assert pkt.lx == 10000
+            assert pkt.ly == -12000
+            assert pkt.rx == 5000
+            assert pkt.ry == -5000
+            assert pkt.lt == 180
+            assert pkt.rt == 240
+
+            # 3. Trigger backend rumble (200, 80) -> real 6-byte DR(200, 80) packet arrives
+            backend.rumble_cb(200, 80)
+            rumble_data, _ = client.recvfrom(64)
+            r_magic, r_large, r_small, _ = struct.unpack("<2sBBH", rumble_data)
+            assert r_magic == b"DR"
+            assert r_large == 200
+            assert r_small == 80
+    finally:
+        rx.stop()
+        thread.join(timeout=2.0)

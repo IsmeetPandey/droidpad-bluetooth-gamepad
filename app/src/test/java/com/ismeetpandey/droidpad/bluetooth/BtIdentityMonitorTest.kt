@@ -251,8 +251,149 @@ class BtIdentityMonitorTest {
             activeOrLastAddress = "BB:11:22:33:44:55",
             verifiedNamesMatch = false
         )
+        assertEquals(BtIdentityHealth.APPLYING, monitor2.health)
+        assertEquals("BB:11:22:33:44:55", monitor2.pendingReconnectAddress)
+
+        monitor2.verifyPendingRenameTimeout(
+            observedName = "OEM Phone",
+            expectedName = "Xbox Wireless Controller",
+            verifiedNamesMatch = false,
+            wasRadioAlreadyOn = false,
+            activeOrLastAddress = "BB:11:22:33:44:55"
+        )
         assertEquals(BtIdentityHealth.OEM_RENAME_BLOCKED, monitor2.health)
         assertEquals("BB:11:22:33:44:55", monitor2.pendingReconnectAddress)
+    }
+
+    @Test
+    fun asyncSetNameWithStaleReadback_followedByLocalNameChanged_verifiesController() {
+        val monitor = BtIdentityMonitor()
+        monitor.onRenameAttempt(
+            expectedName = "Xbox Wireless Controller",
+            readBackName = "My Phone",
+            success = true,
+            wasRadioAlreadyOn = true,
+            activeOrLastAddress = "11:22:33:44:55:66",
+            verifiedNamesMatch = false
+        )
+        assertEquals(BtIdentityHealth.APPLYING, monitor.health)
+
+        monitor.onLocalNameChanged(
+            newName = "Xbox Wireless Controller",
+            expectedName = "Xbox Wireless Controller",
+            btEnabled = true,
+            activeOrLastAddress = "11:22:33:44:55:66"
+        )
+        assertEquals(BtIdentityHealth.APPLYING, monitor.health)
+
+        monitor.onEnvironmentUpdated(
+            btEnabled = true,
+            hasPermission = true,
+            isBluetoothMode = true,
+            spoofEnabled = true,
+            expectedName = "Xbox Wireless Controller",
+            observedName = "Xbox Wireless Controller",
+            isAppRegistered = true
+        )
+        assertEquals(BtIdentityHealth.VERIFIED_CONTROLLER, monitor.health)
+    }
+
+    @Test
+    fun delayedRenameMismatchTimeout_transitionsToOemRenameBlocked() {
+        val monitor = BtIdentityMonitor()
+        monitor.onRenameAttempt(
+            expectedName = "Xbox Wireless Controller",
+            readBackName = "Stock Phone",
+            success = true,
+            wasRadioAlreadyOn = true,
+            activeOrLastAddress = "CC:11:22:33:44:55",
+            verifiedNamesMatch = false
+        )
+        assertEquals(BtIdentityHealth.APPLYING, monitor.health)
+
+        monitor.verifyPendingRenameTimeout(
+            observedName = "Stock Phone",
+            expectedName = "Xbox Wireless Controller",
+            verifiedNamesMatch = false,
+            wasRadioAlreadyOn = true,
+            activeOrLastAddress = "CC:11:22:33:44:55"
+        )
+        assertEquals(BtIdentityHealth.OEM_RENAME_BLOCKED, monitor.health)
+        assertEquals("CC:11:22:33:44:55", monitor.pendingReconnectAddress)
+    }
+
+    @Test
+    fun startupLocalNameChangedWithOldPhoneNameWhileCycleOffObserved_doesNotWipeCycleOffObserved() {
+        val monitor = BtIdentityMonitor()
+        monitor.onRenameAttempt(
+            expectedName = "Xbox Wireless Controller",
+            readBackName = "Xbox Wireless Controller",
+            success = true,
+            wasRadioAlreadyOn = true,
+            activeOrLastAddress = "11:22:33:44:55:66",
+            verifiedNamesMatch = false
+        )
+        assertEquals(BtIdentityHealth.NEEDS_BT_CYCLE, monitor.health)
+
+        // Radio turns OFF -> AWAITING_BT_ON with cycleOffObserved = true
+        monitor.onEnvironmentUpdated(
+            btEnabled = false,
+            hasPermission = true,
+            isBluetoothMode = true,
+            spoofEnabled = true,
+            expectedName = "Xbox Wireless Controller",
+            observedName = null,
+            isAppRegistered = false
+        )
+        assertEquals(BtIdentityHealth.AWAITING_BT_ON, monitor.health)
+        assertTrue(monitor.cycleOffObserved)
+
+        // Radio turns ON -> APPLYING with cycleOffObserved still true
+        monitor.onEnvironmentUpdated(
+            btEnabled = true,
+            hasPermission = true,
+            isBluetoothMode = true,
+            spoofEnabled = true,
+            expectedName = "Xbox Wireless Controller",
+            observedName = "My Phone",
+            isAppRegistered = false
+        )
+        assertEquals(BtIdentityHealth.APPLYING, monitor.health)
+        assertTrue(monitor.cycleOffObserved)
+
+        // Startup ACTION_LOCAL_NAME_CHANGED arrives with old phone name: must NOT wipe cycleOffObserved or jump to NEEDS_BT_CYCLE
+        monitor.onLocalNameChanged(
+            newName = "My Phone",
+            expectedName = "Xbox Wireless Controller",
+            btEnabled = true,
+            activeOrLastAddress = "11:22:33:44:55:66"
+        )
+        assertEquals(BtIdentityHealth.APPLYING, monitor.health)
+        assertTrue(monitor.cycleOffObserved)
+
+        // Matching name broadcast arrives -> stays APPLYING and preserves cycleOffObserved until SDP registered
+        monitor.onLocalNameChanged(
+            newName = "Xbox Wireless Controller",
+            expectedName = "Xbox Wireless Controller",
+            btEnabled = true,
+            activeOrLastAddress = "11:22:33:44:55:66"
+        )
+        assertEquals(BtIdentityHealth.APPLYING, monitor.health)
+        assertTrue(monitor.cycleOffObserved)
+
+        // SDP registers READY -> completes to VERIFIED_CONTROLLER and consumes pending reconnect once
+        monitor.onEnvironmentUpdated(
+            btEnabled = true,
+            hasPermission = true,
+            isBluetoothMode = true,
+            spoofEnabled = true,
+            expectedName = "Xbox Wireless Controller",
+            observedName = "Xbox Wireless Controller",
+            isAppRegistered = true
+        )
+        assertEquals(BtIdentityHealth.VERIFIED_CONTROLLER, monitor.health)
+        assertFalse(monitor.cycleOffObserved)
+        assertEquals("11:22:33:44:55:66", monitor.consumePendingReconnectIfReady(true))
     }
 
     @Test

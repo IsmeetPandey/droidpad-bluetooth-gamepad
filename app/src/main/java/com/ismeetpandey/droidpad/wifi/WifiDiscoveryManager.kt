@@ -6,8 +6,10 @@ import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -148,9 +150,33 @@ class WifiDiscoveryManager(
 
     private fun sendProbePacket(sock: DatagramSocket) {
         val data = WifiXInputProtocol.DISCOVER_PROBE.toByteArray(Charsets.UTF_8)
-        val broadcastAddr = InetAddress.getByName("255.255.255.255")
-        val pkt = DatagramPacket(data, data.size, broadcastAddr, WifiXInputProtocol.DISCOVERY_PORT)
-        runCatching { sock.send(pkt) }
+        for (broadcastAddr in collectBroadcastTargets()) {
+            val pkt = DatagramPacket(data, data.size, broadcastAddr, WifiXInputProtocol.DISCOVERY_PORT)
+            runCatching { sock.send(pkt) }
+        }
+    }
+
+    private fun collectBroadcastTargets(): List<InetAddress> {
+        val targets = linkedMapOf<String, InetAddress>()
+        runCatching {
+            val global = InetAddress.getByName("255.255.255.255")
+            global.hostAddress?.let { targets[it] = global }
+        }
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                val active = runCatching { iface.isUp && !iface.isLoopback }.getOrDefault(false)
+                if (!active) continue
+                for (ifaceAddr in iface.interfaceAddresses) {
+                    val bcast = ifaceAddr.broadcast
+                    if (bcast is Inet4Address && !bcast.isLoopbackAddress) {
+                        bcast.hostAddress?.let { targets[it] = bcast }
+                    }
+                }
+            }
+        }
+        return targets.values.toList()
     }
 
     private fun acquireMulticastLock(): WifiManager.MulticastLock? {

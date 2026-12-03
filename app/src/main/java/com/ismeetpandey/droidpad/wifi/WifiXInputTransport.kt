@@ -7,6 +7,7 @@ import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -15,6 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -31,6 +33,7 @@ class WifiXInputTransport(
         private const val KEEPALIVE_INTERVAL_MS = 250L
         private const val MIN_INPUT_INTERVAL_NS = 8_333_333L // ~120 Hz
         private const val RX_TIMEOUT_MS = 1000
+        private const val MAX_CONSECUTIVE_SEND_ERRORS = 3
     }
 
     private val appContext = context.applicationContext
@@ -42,6 +45,7 @@ class WifiXInputTransport(
     private val txBuffer = ByteArray(WifiXInputProtocol.INPUT_PACKET_BYTES)
     private val seqCounter = AtomicLong(1L)
     private val active = AtomicBoolean(false)
+    private val consecutiveSendErrors = AtomicInteger(0)
 
     @Volatile
     private var targetHost: DiscoveredHost? = null
@@ -67,6 +71,7 @@ class WifiXInputTransport(
         targetHost = host
         targetAddress = null
         seqCounter.set(1L)
+        consecutiveSendErrors.set(0)
         synchronized(pendingLock) {
             pendingState = null
             pendingFlushScheduled = false
@@ -128,6 +133,7 @@ class WifiXInputTransport(
                     if (!sessionActive.get() || !active.get() || socket !== sock) break
                     val rumble = WifiXInputProtocol.parseRumblePacket(pkt.data, pkt.length)
                     if (rumble != null) {
+                        consecutiveSendErrors.set(0)
                         onRumbleReceived(rumble)
                     }
                 } catch (_: SocketTimeoutException) {
@@ -205,6 +211,7 @@ class WifiXInputTransport(
         }
         targetHost = null
         targetAddress = null
+        consecutiveSendErrors.set(0)
         ioExecutor?.shutdownNow()
         ioExecutor = null
         runCatching { socket?.close() }
@@ -281,8 +288,14 @@ class WifiXInputTransport(
             val pkt = DatagramPacket(txBuffer, WifiXInputProtocol.INPUT_PACKET_BYTES, addr, host.udpPort)
             try {
                 sock.send(pkt)
+                consecutiveSendErrors.set(0)
                 if (flags == WifiXInputProtocol.FLAG_INPUT) {
                     onPacketSent()
+                }
+            } catch (e: IOException) {
+                val failures = consecutiveSendErrors.incrementAndGet()
+                if (failures > MAX_CONSECUTIVE_SEND_ERRORS && active.get() && socket === sock) {
+                    onError("UDP send failed: ${e.message ?: "network error"}")
                 }
             } catch (e: Exception) {
                 if (active.get() && socket === sock) {

@@ -1,4 +1,4 @@
-# DroidPad v2.3 — Dual Wireless Android Gamepad & XInput Bridge
+# DroidPad v2.4 — Dual Wireless Android Gamepad & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,20 +14,30 @@
 
 ---
 
-## Downloads (v2.3.0)
+## Downloads (v2.4.0)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.3.0-release.apk`](release/DroidPad-HID-v2.3.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.4.0-release.apk`](release/DroidPad-HID-v2.4.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
 | **Windows XInput Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Optional for Bluetooth HID; required only for **Same-Wi-Fi Xbox 360 XInput + Rumble**. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.3.0, v2.2.0 & v2.1 Pro Controls
+## What's New in v2.4.0 (End-to-End Flow & Gameplay Fixes)
+
+- **Android 12–16 Async Bluetooth Rename Grace & Cycle Loop Fix:** `BtIdentityMonitor` waits 1200ms for asynchronous `ACTION_LOCAL_NAME_CHANGED` updates before flagging `OEM_RENAME_BLOCKED` and ignores OS startup phone-name echoes during `OFF → ON` recovery so identity cycles complete cleanly without looping.
+- **Seamless Windows Inbound Pair + Profile Swap Reconnect:** Inbound Bluetooth HID connections from Windows now persist `lastBtAddress`, switching profiles mid-session (`Xbox ↔ PlayStation ↔ Switch`) automatically reconnects your host, and explicit `Disconnect` suppresses unintended auto-reconnect until you tap Connect again.
+- **Multi-Subnet Wi-Fi Auto-Discovery & Windows Firewall Assistant:** Both `WifiDiscoveryManager` and `pc-receiver/receiver.py` enumerate local IPv4 subnet broadcasts alongside `255.255.255.255` (fixing multi-homed/WSL/VPN laptops), `receiver.py` prints your PC LAN IPv4 addresses at startup, `Run-DroidPad-XInput-Bridge.bat` configures/guides Windows Defender Firewall (`UDP 41891, 41892`), and the HUD only increments `Hz` once live PC `DR` ACKs arrive (no misleading `60 Hz` while blocked by firewall).
+- **Pro Gameplay Touch & Gyro Aim Ergonomics:** Relocated `L3`/`R3` outside the floating thumbstick quadrants, eliminated initial touch-down deflection jumps on floating sticks, switched round face buttons to exact circular hit-testing with smooth thumb slide-roll combos, added a `0.045 rad/s` MEMS noise gate to `GYRO_AIM`, and isolated the touch-stick deadzone so micro gyro aim remains responsive at low speeds while resting phones stay quiet.
+- **Clean Exit & Display Cutout Support:** Tapping `✕` cleanly disconnects active transports and dismisses the notification, and `GamepadActivity` enables `SHORT_EDGES` cutout rendering + auto-restores immersive fullscreen after closing the manual-IP keyboard.
+
+---
+
+## Earlier Releases (`v2.3.0` – `v2.1.0`)
 
 - **Auto-Best Controller Metadata + Guided BT Turn-On & OFF→ON Identity Recovery (v2.3.0):**
   - **Auto-Best Metadata (`autoBestMetadataEnabled`):** Enabled by default (`Auto Best Metadata (Xbox HID)` chip in Settings and the in-canvas Wireless Overlay) so DroidPad automatically picks optimal controller metadata (`Xbox Wireless Controller`, `Microsoft`, `SUBCLASS2_GAMEPAD`) out of the box while still allowing one-tap manual selection of PlayStation, Switch, or Arcade profiles.

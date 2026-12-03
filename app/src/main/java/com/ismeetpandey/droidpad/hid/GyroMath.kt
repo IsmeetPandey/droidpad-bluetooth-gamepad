@@ -1,11 +1,14 @@
 package com.ismeetpandey.droidpad.hid
 
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Pure Kotlin sensor fusion helpers for Tilt Steering and Gyro Aiming across Android display rotations.
  */
 object GyroMath {
+
+    const val GYRO_NOISE_FLOOR_RAD_PER_SEC: Float = 0.045f
 
     /**
      * Display-aligned coordinate axes used to remap the rotation matrix in
@@ -76,6 +79,9 @@ object GyroMath {
             return 0f to 0f
         }
         val (rx, ry) = remapSensorToDisplay(gyroXRadPerSec, gyroYRadPerSec, displayRotation)
+        if (hypot(rx.toDouble(), ry.toDouble()).toFloat() < GYRO_NOISE_FLOOR_RAD_PER_SEC) {
+            return 0f to 0f
+        }
         val sens = sensitivity.coerceIn(0.25f, 3.0f)
         val refRadPerSec = 3.5f
         val outX = ((rx / refRadPerSec) * sens).coerceIn(-1f, 1f)

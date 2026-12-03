@@ -126,4 +126,22 @@ class WifiXInputStateMachineTest {
         assertNull(sm.connectedHost)
         assertFalse(sm.canSendReports())
     }
+
+    @Test
+    fun telemetryConnectedCheck_isFalseWhileConnectingAndTrueOnlyWhenConnected() {
+        val sm = WifiXInputStateMachine()
+        val host = DiscoveredHost("GAMING-PC", "192.168.1.20", 41892)
+
+        assertFalse(sm.isConnectedForTelemetry())
+
+        sm.onConnectRequested(host, nowMs = 1000L)
+        assertTrue(sm.canSendReports())
+        assertFalse(sm.isConnectedForTelemetry())
+
+        sm.onAckReceived(nowMs = 1050L)
+        assertTrue(sm.isConnectedForTelemetry())
+
+        sm.onDisconnectRequested()
+        assertFalse(sm.isConnectedForTelemetry())
+    }
 }

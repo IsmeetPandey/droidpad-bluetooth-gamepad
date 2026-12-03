@@ -122,7 +122,12 @@ class GamepadActivity : Activity(), SensorEventListener {
             setGyroMode(prefs.gyroMode)
 
             onStateChanged = { state ->
-                hidService?.sendGamepadState(state, prefs.deadzoneFraction())
+                val effectiveDeadzone = if (prefs.gyroMode != GyroMode.OFF) {
+                    0f
+                } else {
+                    prefs.deadzoneFraction()
+                }
+                hidService?.sendGamepadState(state, effectiveDeadzone)
             }
             onHapticTick = {
                 if (prefs.hapticsEnabled) triggerHapticTick()
@@ -147,6 +152,8 @@ class GamepadActivity : Activity(), SensorEventListener {
                 clearExternalInputs()
                 canvasView.resetAllInputsAndNotify()
                 hidService?.sendEmptyReport()
+                hidService?.disconnectCurrentDevice()
+                hidService?.disconnectWifiHost()
                 hidService?.stopWifiDiscovery()
                 hidService?.stopForegroundNotificationIfIdle()
                 finish()
@@ -573,7 +580,12 @@ class GamepadActivity : Activity(), SensorEventListener {
         }
 
     private fun startHidForegroundServiceIfPermitted() {
-        if (!hasBluetoothConnectPermission() && !hasWifiMulticastPermission()) return
+        val permitted = if (prefs.transportMode == com.ismeetpandey.droidpad.hid.TransportMode.WIFI_XINPUT) {
+            hasWifiMulticastPermission()
+        } else {
+            hasBluetoothConnectPermission()
+        }
+        if (!permitted) return
         runCatching {
             ContextCompat.startForegroundService(this, Intent(this, HidGamepadService::class.java))
         }
@@ -608,6 +620,11 @@ class GamepadActivity : Activity(), SensorEventListener {
 
     @Suppress("DEPRECATION")
     private fun enableImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.let {
                 it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
