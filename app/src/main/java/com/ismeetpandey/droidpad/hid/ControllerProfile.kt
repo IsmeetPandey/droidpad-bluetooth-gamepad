@@ -126,5 +126,17 @@ enum class ControllerProfile(
         /** Returns true if [name] matches any spoofed controller Bluetooth adapter name. */
         fun isSpoofedBtName(name: String?): Boolean =
             !name.isNullOrBlank() && values().any { it.btDeviceName == name }
+
+        /**
+         * Returns true when changing identity profile or spoofing mode requires a clean
+         * service/app restart so Bluetooth registers fresh HID SDP and adapter metadata.
+         */
+        fun requiresRestartForIdentityChange(
+            currentEffectiveProfile: ControllerProfile,
+            targetProfile: ControllerProfile,
+            currentSpoofEnabled: Boolean,
+            targetSpoofEnabled: Boolean
+        ): Boolean =
+            currentEffectiveProfile != targetProfile || currentSpoofEnabled != targetSpoofEnabled
     }
 }

@@ -34,7 +34,9 @@ import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.HidDescriptors
 import com.ismeetpandey.droidpad.hid.HidReportEncoder
+import com.ismeetpandey.droidpad.hid.LaunchFlowDecider
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
+import com.ismeetpandey.droidpad.hid.ServiceStopAction
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 import com.ismeetpandey.droidpad.ui.PrefsStore
@@ -759,9 +761,15 @@ class HidGamepadService : Service() {
         return binder
     }
 
+    override fun onRebind(intent: Intent?) {
+        hasBoundClients = true
+        super.onRebind(intent)
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
         hasBoundClients = false
-        return false
+        stopForegroundNotificationIfIdle()
+        return true
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -919,14 +927,63 @@ class HidGamepadService : Service() {
         wifiStateMachine.state == WifiConnectionState.DISCOVERING
     }
 
+    fun isAlive(): Boolean = !isDestroyed
+
     fun stopForegroundNotificationIfIdle() {
         if (isDestroyed) return
-        val keepAliveForCycle = synchronized(stateLock) {
-            pendingAutoBtAddress = null
-            btIdentityMonitor.health == BtIdentityHealth.AWAITING_BT_ON
+        val action = synchronized(stateLock) {
+            val keepAliveForCycle = btIdentityMonitor.health == BtIdentityHealth.AWAITING_BT_ON
+            if (keepAliveForCycle) {
+                pendingAutoBtAddress = null
+            }
+            LaunchFlowDecider.decideIdleStopAction(
+                keepAliveForCycle = keepAliveForCycle,
+                hasBoundClients = hasBoundClients,
+                isAnyActivityVisible = isAnyActivityVisible(),
+                hasActiveConnection = hasActiveTransportConnection(),
+                isDiscoveryActive = isDiscoveryActive()
+            )
         }
-        if (!keepAliveForCycle && !isAnyActivityVisible() && !hasActiveTransportConnection() && !isDiscoveryActive()) {
-            stopForegroundAndSelf()
+        when (action) {
+            ServiceStopAction.NONE -> Unit
+            ServiceStopAction.DEMOTE_NOTIFICATION_ONLY -> demoteForegroundNotificationOnly()
+            ServiceStopAction.STOP_FOREGROUND_AND_SELF -> stopForegroundAndSelf()
+        }
+    }
+
+    /**
+     * Consolidates gameplay session sync into one idempotent entry point, clearing
+     * transient minimize/disconnect auto-reconnect latches before resuming play.
+     */
+    fun resumeSessionForGameplay(
+        mode: TransportMode,
+        profile: ControllerProfile,
+        rumble: Boolean,
+        spoofEnabled: Boolean,
+        uiVisible: Boolean,
+        shouldAutoConnect: Boolean,
+        lastBtAddress: String?,
+        lastWifiIp: String?,
+        lastWifiPort: Int,
+        lastWifiName: String?
+    ) {
+        if (isDestroyed) return
+        suppressAutoReconnect = false
+        setControllerUiVisible(uiVisible)
+        setTransportMode(mode)
+        setProfile(profile)
+        setRumbleEnabled(rumble)
+        if (this.spoofControllerNameEnabled != spoofEnabled) {
+            setSpoofControllerNameEnabled(spoofEnabled)
+        }
+        refreshEnvironmentAndRegister()
+        if (shouldAutoConnect) {
+            autoConnectIfNeeded(
+                lastBtAddress = lastBtAddress,
+                lastWifiIp = lastWifiIp,
+                lastWifiPort = lastWifiPort,
+                lastWifiName = lastWifiName
+            )
         }
     }
 
@@ -1023,6 +1080,46 @@ class HidGamepadService : Service() {
             btExecutor.submit { applyControllerBtIdentityOnBtExecutor() }
                 .get(200L, TimeUnit.MILLISECONDS)
         }
+    }
+
+    /**
+     * Cleanly tears down active sessions and clears stale verification before an explicit
+     * app restart so a new controller identity registers from a clean state.
+     */
+    fun prepareForIdentityRestart() {
+        suppressAutoReconnect = true
+        mainHandler.removeCallbacks(boundedProbeStopRunnable)
+        if (::prefs.isInitialized) {
+            prefs.lastVerifiedBtSpoofName = null
+        }
+        synchronized(stateLock) {
+            pendingReconnectAddress = null
+            pendingAutoBtAddress = null
+            cancelPendingReregisterTimeoutLocked()
+            cancelPendingRenameVerifyLocked()
+        }
+        if (::wifiDiscovery.isInitialized) {
+            wifiDiscovery.stop()
+        }
+        if (::wifiTransport.isInitialized) {
+            wifiTransport.disconnect(sendBye = true)
+        }
+        if (::rumbleController.isInitialized) {
+            rumbleController.stop()
+        }
+        if (hasBluetoothConnectPermission() && !btExecutor.isShutdown) {
+            runCatching {
+                btExecutor.submit {
+                    disconnectCurrentDeviceOnBtExecutor()
+                    val proxy = synchronized(stateLock) { hidProxy }
+                    if (proxy != null) {
+                        runCatching { proxy.unregisterApp() }
+                    }
+                    restoreOriginalBtNameOnBtExecutor(allowWhenDestroyed = true)
+                }.get(250L, TimeUnit.MILLISECONDS)
+            }
+        }
+        stopForegroundAndSelf()
     }
 
     private fun disconnectWifiOnIo() {
@@ -2414,13 +2511,17 @@ class HidGamepadService : Service() {
         runCatching { mgr.notify(NOTIFICATION_ID, buildNotification()) }
     }
 
-    private fun stopForegroundAndSelf() {
+    private fun demoteForegroundNotificationOnly() {
         if (isForegroundStarted) {
             runCatching {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             }
             isForegroundStarted = false
         }
+    }
+
+    private fun stopForegroundAndSelf() {
+        demoteForegroundNotificationOnly()
         stopSelf()
     }
 

@@ -2,7 +2,9 @@ package com.ismeetpandey.droidpad
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -33,6 +35,7 @@ import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
 import com.ismeetpandey.droidpad.hid.ControlLayout
 import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.GyroMode
+import com.ismeetpandey.droidpad.hid.LaunchFlowDecider
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 import com.ismeetpandey.droidpad.ui.PrefsStore
@@ -107,14 +110,17 @@ class MainActivity : Activity() {
     private lateinit var seekDeadzone: SeekBar
     private lateinit var switchFloatingSticks: Switch
     private lateinit var switchVolumeTriggers: Switch
-    private lateinit var rowSwitchRumble: LinearLayout
-    private lateinit var switchRumble: Switch
-    private lateinit var switchHaptics: Switch
+    private lateinit var switchHapticsRumble: Switch
+    private lateinit var btnDiscoverable: Button
     private lateinit var switchKeepScreenOn: Switch
     private lateinit var switchOrientationLocked: Switch
     private lateinit var switchInstantLaunch: Switch
 
-    // Collapsible Guide
+    // Collapsible Advanced & Guide
+    private lateinit var rowAdvancedHeader: LinearLayout
+    private lateinit var tvAdvancedChevron: TextView
+    private lateinit var advancedContentContainer: LinearLayout
+    private lateinit var sectionAdvancedIdentity: LinearLayout
     private lateinit var rowGuideHeader: LinearLayout
     private lateinit var tvGuideChevron: TextView
     private lateinit var guideContentContainer: LinearLayout
@@ -128,6 +134,7 @@ class MainActivity : Activity() {
     private var isSnapshotListenerRegistered = false
     private var isSyncingUi = false
     private var isManualWifiExpanded = false
+    private var isAdvancedExpanded = false
     private var isGuideExpanded = false
     private var notificationPromptDismissed = false
 
@@ -172,7 +179,7 @@ class MainActivity : Activity() {
         prefs = PrefsStore(this)
 
         val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
-        if (!openSettings && prefs.instantLaunchEnabled && canStartActiveTransport()) {
+        if (shouldAutoLaunchToController(openSettings)) {
             startActivity(
                 Intent(this, GamepadActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -188,6 +195,53 @@ class MainActivity : Activity() {
         startAndBindHidService()
     }
 
+    private fun shouldAutoLaunchToController(openSettings: Boolean): Boolean {
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        val btEnabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+        val lastBtAddr = prefs.lastBtAddress
+        val lastBtBonded = if (!lastBtAddr.isNullOrBlank() && hasBluetoothConnectPermission()) {
+            try {
+                adapter?.bondedDevices?.any { it.address == lastBtAddr } == true
+            } catch (_: SecurityException) {
+                false
+            }
+        } else {
+            false
+        }
+        val effectiveName = prefs.effectiveProfile().btDeviceName
+        val needsCycle = prefs.spoofControllerNameEnabled &&
+            btEnabled &&
+            prefs.lastVerifiedBtSpoofName != effectiveName
+
+        return LaunchFlowDecider.shouldInstantLaunch(
+            openSettingsExtra = openSettings,
+            instantLaunchEnabled = prefs.instantLaunchEnabled,
+            hasPermissions = canStartActiveTransport(),
+            transportMode = prefs.transportMode,
+            btEnabled = btEnabled,
+            lastBtAddress = lastBtAddr,
+            lastBtBonded = lastBtBonded,
+            spoofEnabled = prefs.spoofControllerNameEnabled,
+            needsBtCycle = needsCycle,
+            lastWifiIp = prefs.lastWifiIp
+        )
+    }
+
+    private fun ensureLiveHidServiceBound() {
+        val existing = hidService
+        if (existing != null && !existing.isAlive()) {
+            unregisterSnapshotListener()
+            if (isBound) {
+                runCatching { unbindService(serviceConnection) }
+                isBound = false
+            }
+            hidService = null
+            startAndBindHidService()
+        } else if (existing == null && !isBound) {
+            startAndBindHidService()
+        }
+    }
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent != null) {
@@ -198,6 +252,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        ensureLiveHidServiceBound()
         hidService?.setMainUiVisible(true)
         registerSnapshotListenerIfNeeded()
     }
@@ -208,10 +263,11 @@ class MainActivity : Activity() {
         isLaunchingGamepad = false
         isLaunchingSystemBtFlow = false
         if (!::tvStatusTitle.isInitialized) return
+        ensureLiveHidServiceBound()
         syncUiFromPrefs()
         updatePermissionCardVisibility()
         startHidForegroundServiceIfPermitted()
-        hidService?.let { svc ->
+        hidService?.takeIf { it.isAlive() }?.let { svc ->
             svc.setTransportMode(prefs.transportMode)
             svc.setProfile(prefs.effectiveProfile())
             svc.setRumbleEnabled(prefs.rumbleEnabled)
@@ -303,6 +359,7 @@ class MainActivity : Activity() {
         tvBtGuideDesc = findViewById(R.id.tvBtGuideDesc)
         btnBtGuidePrimary = findViewById(R.id.btnBtGuidePrimary)
         btnBtGuideSecondary = findViewById(R.id.btnBtGuideSecondary)
+        btnDiscoverable = findViewById(R.id.btnDiscoverable)
         pairedDevicesContainer = findViewById(R.id.pairedDevicesContainer)
         tvProfileSubtitle = findViewById(R.id.tvProfileSubtitle)
         btnAutoBestMetadata = findViewById(R.id.btnAutoBestMetadata)
@@ -330,13 +387,15 @@ class MainActivity : Activity() {
         seekDeadzone = findViewById(R.id.seekDeadzone)
         switchFloatingSticks = findViewById(R.id.switchFloatingSticks)
         switchVolumeTriggers = findViewById(R.id.switchVolumeTriggers)
-        rowSwitchRumble = findViewById(R.id.rowSwitchRumble)
-        switchRumble = findViewById(R.id.switchRumble)
-        switchHaptics = findViewById(R.id.switchHaptics)
+        switchHapticsRumble = findViewById(R.id.switchHapticsRumble)
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         switchOrientationLocked = findViewById(R.id.switchOrientationLocked)
         switchInstantLaunch = findViewById(R.id.switchInstantLaunch)
 
+        rowAdvancedHeader = findViewById(R.id.rowAdvancedHeader)
+        tvAdvancedChevron = findViewById(R.id.tvAdvancedChevron)
+        advancedContentContainer = findViewById(R.id.advancedContentContainer)
+        sectionAdvancedIdentity = findViewById(R.id.sectionAdvancedIdentity)
         rowGuideHeader = findViewById(R.id.rowGuideHeader)
         tvGuideChevron = findViewById(R.id.tvGuideChevron)
         guideContentContainer = findViewById(R.id.guideContentContainer)
@@ -387,12 +446,41 @@ class MainActivity : Activity() {
             hidService?.connectWifiManual(ip, port)
         }
 
-        findViewById<Button>(R.id.btnDiscoverable).setOnClickListener {
+        btnDiscoverable.setOnClickListener {
             val missingBt = missingBluetoothPermissions()
             if (missingBt.isNotEmpty()) {
                 ActivityCompat.requestPermissions(this, missingBt, REQ_PERMISSIONS)
                 return@setOnClickListener
             }
+            val snap = lastSnapshot ?: hidService?.getSnapshot()
+            val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
+            when {
+                snap == null || snap.state == HidConnectionState.REGISTERING ||
+                    snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+                    Toast.makeText(this, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                snap.state == HidConnectionState.BT_DISABLED ||
+                    guideHealth == BtIdentityHealth.BT_OFF ||
+                    guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                    requestEnableBluetooth()
+                    return@setOnClickListener
+                }
+                guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                    Toast.makeText(
+                        this,
+                        "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    openBluetoothSettings()
+                    return@setOnClickListener
+                }
+                !isDiscoverableReady(snap) -> {
+                    Toast.makeText(this, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+            }
+
             hidService?.ensureControllerBtIdentityApplied()
             val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
                 putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
@@ -409,20 +497,52 @@ class MainActivity : Activity() {
             }
         }
 
-        btnAutoBestMetadata.setOnClickListener { enableAutoBestMetadata() }
-        btnProfileXbox.setOnClickListener { selectProfile(ControllerProfile.UNIVERSAL_XBOX) }
-        btnProfilePs.setOnClickListener { selectProfile(ControllerProfile.PLAYSTATION_STYLE) }
-        btnProfileSwitch.setOnClickListener { selectProfile(ControllerProfile.SWITCH_STYLE) }
-        btnProfileArcade.setOnClickListener { selectProfile(ControllerProfile.MOBILE_ARCADE) }
+        btnAutoBestMetadata.setOnClickListener {
+            confirmIdentityChangeRestart(
+                targetProfile = ControllerProfile.UNIVERSAL_XBOX,
+                targetAutoBest = true,
+                targetSpoof = prefs.spoofControllerNameEnabled
+            )
+        }
+        btnProfileXbox.setOnClickListener {
+            confirmIdentityChangeRestart(
+                targetProfile = ControllerProfile.UNIVERSAL_XBOX,
+                targetAutoBest = prefs.autoBestMetadataEnabled,
+                targetSpoof = prefs.spoofControllerNameEnabled
+            )
+        }
+        btnProfilePs.setOnClickListener {
+            confirmIdentityChangeRestart(
+                targetProfile = ControllerProfile.PLAYSTATION_STYLE,
+                targetAutoBest = false,
+                targetSpoof = prefs.spoofControllerNameEnabled
+            )
+        }
+        btnProfileSwitch.setOnClickListener {
+            confirmIdentityChangeRestart(
+                targetProfile = ControllerProfile.SWITCH_STYLE,
+                targetAutoBest = false,
+                targetSpoof = prefs.spoofControllerNameEnabled
+            )
+        }
+        btnProfileArcade.setOnClickListener {
+            confirmIdentityChangeRestart(
+                targetProfile = ControllerProfile.MOBILE_ARCADE,
+                targetAutoBest = false,
+                targetSpoof = prefs.spoofControllerNameEnabled
+            )
+        }
 
         btnBtGuidePrimary.setOnClickListener { onBtGuidePrimaryClicked() }
         btnBtGuideSecondary.setOnClickListener { openBluetoothSettings() }
 
         switchSpoofBtName.setOnCheckedChangeListener { _, isChecked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
-            prefs.spoofControllerNameEnabled = isChecked
-            hidService?.setSpoofControllerNameEnabled(isChecked)
-            renderIdleBroadcastBadge(prefs.effectiveProfile())
+            confirmIdentityChangeRestart(
+                targetProfile = prefs.effectiveProfile(),
+                targetAutoBest = prefs.autoBestMetadataEnabled,
+                targetSpoof = isChecked
+            )
         }
 
         btnMainLayoutPro.setOnClickListener { selectLayout(ControlLayout.PRO_STANDARD) }
@@ -472,15 +592,11 @@ class MainActivity : Activity() {
             prefs.volumeTriggersEnabled = isChecked
         }
 
-        switchRumble.setOnCheckedChangeListener { _, isChecked ->
+        switchHapticsRumble.setOnCheckedChangeListener { _, isChecked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
             prefs.rumbleEnabled = isChecked
-            hidService?.setRumbleEnabled(isChecked)
-        }
-
-        switchHaptics.setOnCheckedChangeListener { _, isChecked ->
-            if (isSyncingUi) return@setOnCheckedChangeListener
             prefs.hapticsEnabled = isChecked
+            hidService?.setRumbleEnabled(isChecked)
         }
 
         switchKeepScreenOn.setOnCheckedChangeListener { _, isChecked ->
@@ -500,6 +616,12 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btnTestRumbleHaptics).setOnClickListener {
             hidService?.testHapticAndRumble()
+        }
+
+        rowAdvancedHeader.setOnClickListener {
+            isAdvancedExpanded = !isAdvancedExpanded
+            advancedContentContainer.visibility = if (isAdvancedExpanded) View.VISIBLE else View.GONE
+            tvAdvancedChevron.text = if (isAdvancedExpanded) "▾" else "▸"
         }
 
         rowGuideHeader.setOnClickListener {
@@ -535,8 +657,7 @@ class MainActivity : Activity() {
 
             switchFloatingSticks.isChecked = prefs.floatingSticksEnabled
             switchVolumeTriggers.isChecked = prefs.volumeTriggersEnabled
-            switchRumble.isChecked = prefs.rumbleEnabled
-            switchHaptics.isChecked = prefs.hapticsEnabled
+            switchHapticsRumble.isChecked = prefs.hapticsEnabled && prefs.rumbleEnabled
             switchKeepScreenOn.isChecked = prefs.keepScreenOn
             switchOrientationLocked.isChecked = prefs.orientationLocked
             switchInstantLaunch.isChecked = prefs.instantLaunchEnabled
@@ -599,21 +720,76 @@ class MainActivity : Activity() {
         startHidForegroundServiceIfPermitted()
     }
 
-    private fun enableAutoBestMetadata() {
-        prefs.autoBestMetadataEnabled = true
-        prefs.profile = ControllerProfile.UNIVERSAL_XBOX
-        highlightSelectedProfile(ControllerProfile.UNIVERSAL_XBOX)
-        hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX, reconnectHost = true)
-        renderIdleBroadcastBadge(ControllerProfile.UNIVERSAL_XBOX)
+    private fun revertIdentityControls() {
+        isSyncingUi = true
+        try {
+            switchSpoofBtName.isChecked = prefs.spoofControllerNameEnabled
+            highlightSelectedProfile(prefs.effectiveProfile())
+        } finally {
+            isSyncingUi = false
+        }
     }
 
-    private fun selectProfile(profile: ControllerProfile) {
-        if (profile != ControllerProfile.UNIVERSAL_XBOX) {
-            prefs.autoBestMetadataEnabled = false
+    private fun confirmIdentityChangeRestart(
+        targetProfile: ControllerProfile,
+        targetAutoBest: Boolean,
+        targetSpoof: Boolean
+    ) {
+        val currentEffective = prefs.effectiveProfile()
+        val currentSpoof = prefs.spoofControllerNameEnabled
+        if (!ControllerProfile.requiresRestartForIdentityChange(
+                currentEffectiveProfile = currentEffective,
+                targetProfile = targetProfile,
+                currentSpoofEnabled = currentSpoof,
+                targetSpoofEnabled = targetSpoof
+            )
+        ) {
+            prefs.autoBestMetadataEnabled = targetAutoBest
+            prefs.profile = targetProfile
+            highlightSelectedProfile(targetProfile)
+            return
         }
-        prefs.profile = profile
-        highlightSelectedProfile(profile)
-        hidService?.setProfile(profile, reconnectHost = true)
+
+        if (isFinishing || isDestroyed) return
+        val identityLabel = if (targetSpoof) targetProfile.btDeviceName else "Phone Default"
+        AlertDialog.Builder(this)
+            .setTitle("Restart to Apply Controller Identity?")
+            .setMessage(
+                "Switching to \"$identityLabel\" updates Bluetooth HID SDP descriptors and broadcast metadata.\n\n" +
+                    "DroidPad will cleanly restart Bluetooth HID and relaunch so laptops see the new controller without stale Mobile/TV profiles."
+            )
+            .setPositiveButton("Restart & Apply") { _, _ ->
+                prefs.autoBestMetadataEnabled = targetAutoBest
+                prefs.profile = targetProfile
+                prefs.spoofControllerNameEnabled = targetSpoof
+                hidService?.prepareForIdentityRestart()
+                unregisterSnapshotListener()
+                if (isBound) {
+                    try {
+                        unbindService(serviceConnection)
+                    } catch (_: Exception) {
+                    }
+                    isBound = false
+                }
+                try {
+                    stopService(Intent(this, HidGamepadService::class.java))
+                } catch (_: Exception) {
+                }
+                val restartIntent = Intent.makeRestartActivityTask(
+                    ComponentName(this, MainActivity::class.java)
+                ).apply {
+                    putExtra(EXTRA_OPEN_SETTINGS, true)
+                }
+                startActivity(restartIntent)
+                finishAffinity()
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                revertIdentityControls()
+            }
+            .setOnCancelListener {
+                revertIdentityControls()
+            }
+            .show()
     }
 
     private fun selectLayout(layout: ControlLayout) {
@@ -636,10 +812,10 @@ class MainActivity : Activity() {
         val isWifi = mode == TransportMode.WIFI_XINPUT
         sectionWifiMain.visibility = if (isWifi) View.VISIBLE else View.GONE
         sectionBluetoothMain.visibility = if (isWifi) View.GONE else View.VISIBLE
+        sectionAdvancedIdentity.visibility = if (isWifi) View.GONE else View.VISIBLE
         if (isWifi) {
             cardBtIdentityGuide.visibility = View.GONE
         }
-        rowSwitchRumble.visibility = if (isWifi) View.VISIBLE else View.GONE
     }
 
     private fun highlightSelectedProfile(selected: ControllerProfile) {
@@ -716,7 +892,53 @@ class MainActivity : Activity() {
             guideHealth = BtIdentityHealth.DISABLED
         )
         renderIdleBroadcastBadge(profile)
+        updateDiscoverableButtonState(null)
         cardBtIdentityGuide.visibility = View.GONE
+    }
+
+    private fun isDiscoverableReady(snap: HidServiceSnapshot?): Boolean {
+        if (snap == null) return false
+        if (snap.transportMode != TransportMode.BLUETOOTH_HID) return false
+        val hidReady = snap.state == HidConnectionState.READY ||
+            snap.state == HidConnectionState.CONNECTED
+        if (!hidReady) return false
+        if (!prefs.spoofControllerNameEnabled) return true
+        return snap.btIdentityHealth == BtIdentityHealth.VERIFIED_CONTROLLER ||
+            snap.btIdentityHealth == BtIdentityHealth.OEM_RENAME_BLOCKED
+    }
+
+    private fun updateDiscoverableButtonState(snap: HidServiceSnapshot?) {
+        val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
+        when {
+            snap == null || snap.state == HidConnectionState.REGISTERING ||
+                snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+                btnDiscoverable.text = getString(R.string.btn_discoverable_preparing)
+                btnDiscoverable.isEnabled = false
+                btnDiscoverable.alpha = 0.55f
+            }
+            snap.state == HidConnectionState.BT_DISABLED ||
+                guideHealth == BtIdentityHealth.BT_OFF ||
+                guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                btnDiscoverable.text = getString(R.string.hero_action_turn_on_bt)
+                btnDiscoverable.isEnabled = true
+                btnDiscoverable.alpha = 1.0f
+            }
+            guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                btnDiscoverable.text = getString(R.string.btn_discoverable_cycle_first)
+                btnDiscoverable.isEnabled = true
+                btnDiscoverable.alpha = 1.0f
+            }
+            isDiscoverableReady(snap) -> {
+                btnDiscoverable.text = getString(R.string.btn_make_discoverable)
+                btnDiscoverable.isEnabled = true
+                btnDiscoverable.alpha = 1.0f
+            }
+            else -> {
+                btnDiscoverable.text = getString(R.string.btn_discoverable_preparing)
+                btnDiscoverable.isEnabled = false
+                btnDiscoverable.alpha = 0.55f
+            }
+        }
     }
 
     private fun renderIdleBroadcastBadge(profile: ControllerProfile) {
@@ -892,6 +1114,7 @@ class MainActivity : Activity() {
         updateHeroActionButton(isConnectedOrConnecting, hasSavedTarget, snap.transportMode, guideHealth)
 
         renderBtIdentityGuide(snap, guideHealth)
+        updateDiscoverableButtonState(snap)
         renderWifiHosts(snap)
         renderPairedBtDevices(snap)
         renderBtBroadcastBadge(snap)

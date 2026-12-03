@@ -370,7 +370,7 @@
                     android:layout_marginTop="8dp"
                     android:orientation="vertical" />
 
-                <!-- Identity Profile Row (Hidden in Wi-Fi mode) -->
+                <!-- Locked Identity Pill (Identity changes require restart from Full Settings) -->
                 <LinearLayout
                     android:id="@+id/sectionOverlayProfile"
                     android:layout_width="match_parent"
@@ -379,88 +379,15 @@
                     android:orientation="vertical">
 
                     <TextView
-                        android:layout_width="wrap_content"
+                        android:id="@+id/tvOverlayIdentityLocked"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/label_identity_profile"
+                        android:background="@drawable/bg_segment_track"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="8dp"
+                        android:text="@string/bt_overlay_identity_locked_fmt"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnOverlayAutoBestMetadata"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp"
-                        android:layout_marginTop="6dp"
-                        android:background="@drawable/bg_chip_active"
-                        android:stateListAnimator="@null"
-                        android:text="@string/btn_auto_best_metadata"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btnOverlayProfileXbox"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_marginEnd="3dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip_active"
-                            android:stateListAnimator="@null"
-                            android:text="Xbox"
-                            android:textAllCaps="false"
-                            android:textColor="@color/text_primary"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btnOverlayProfilePs"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_marginHorizontal="2dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip_idle"
-                            android:stateListAnimator="@null"
-                            android:text="PS"
-                            android:textAllCaps="false"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btnOverlayProfileSwitch"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_marginHorizontal="2dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip_idle"
-                            android:stateListAnimator="@null"
-                            android:text="Switch"
-                            android:textAllCaps="false"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btnOverlayProfileArcade"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_marginStart="3dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip_idle"
-                            android:stateListAnimator="@null"
-                            android:text="Arcade"
-                            android:textAllCaps="false"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 

@@ -55,4 +55,32 @@ class ControllerProfileTest {
     fun autoBestProfileDefaultsToUniversalXbox() {
         assertEquals(ControllerProfile.UNIVERSAL_XBOX, ControllerProfile.AUTO_BEST_PROFILE)
     }
+
+    @Test
+    fun requiresRestartForIdentityChangeDetectsProfileOrSpoofChanges() {
+        assertFalse(
+            ControllerProfile.requiresRestartForIdentityChange(
+                currentEffectiveProfile = ControllerProfile.UNIVERSAL_XBOX,
+                targetProfile = ControllerProfile.UNIVERSAL_XBOX,
+                currentSpoofEnabled = true,
+                targetSpoofEnabled = true
+            )
+        )
+        assertTrue(
+            ControllerProfile.requiresRestartForIdentityChange(
+                currentEffectiveProfile = ControllerProfile.UNIVERSAL_XBOX,
+                targetProfile = ControllerProfile.PLAYSTATION_STYLE,
+                currentSpoofEnabled = true,
+                targetSpoofEnabled = true
+            )
+        )
+        assertTrue(
+            ControllerProfile.requiresRestartForIdentityChange(
+                currentEffectiveProfile = ControllerProfile.UNIVERSAL_XBOX,
+                targetProfile = ControllerProfile.UNIVERSAL_XBOX,
+                currentSpoofEnabled = true,
+                targetSpoofEnabled = false
+            )
+        )
+    }
 }

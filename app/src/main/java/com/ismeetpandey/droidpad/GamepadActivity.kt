@@ -74,26 +74,26 @@ class GamepadActivity : Activity(), SensorEventListener {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? HidGamepadService.LocalBinder ?: return
             hidService = binder.getService().also { svc ->
-                svc.setTransportMode(prefs.transportMode)
-                svc.setProfile(prefs.effectiveProfile())
-                svc.setRumbleEnabled(prefs.rumbleEnabled)
-                svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
-                svc.setControllerUiVisible(isControllerUiStarted)
+                isBound = true
                 if (isControllerUiStarted) {
                     registerSnapshotListenerIfNeeded()
                 }
                 connectionOverlay.bind(svc, prefs) {
                     onConnectionOverlayClosed()
                 }
-                svc.refreshEnvironmentAndRegister()
-                svc.autoConnectIfNeeded(
+                svc.resumeSessionForGameplay(
+                    mode = prefs.transportMode,
+                    profile = prefs.effectiveProfile(),
+                    rumble = prefs.rumbleEnabled,
+                    spoofEnabled = prefs.spoofControllerNameEnabled,
+                    uiVisible = isControllerUiStarted,
+                    shouldAutoConnect = connectionOverlay.visibility != View.VISIBLE,
                     lastBtAddress = prefs.lastBtAddress,
                     lastWifiIp = prefs.lastWifiIp,
                     lastWifiPort = prefs.lastWifiPort,
                     lastWifiName = prefs.lastWifiName
                 )
             }
-            isBound = true
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -213,10 +213,28 @@ class GamepadActivity : Activity(), SensorEventListener {
         startHidForegroundServiceIfPermitted()
     }
 
+    private fun ensureLiveHidServiceBound() {
+        val existing = hidService
+        if (existing != null && !existing.isAlive()) {
+            unregisterSnapshotListener()
+            if (isBound) {
+                runCatching { unbindService(serviceConnection) }
+                isBound = false
+            }
+            hidService = null
+            bindService(Intent(this, HidGamepadService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+            startHidForegroundServiceIfPermitted()
+        } else if (existing == null && !isBound) {
+            bindService(Intent(this, HidGamepadService::class.java), serviceConnection, Context.BIND_AUTO_CREATE)
+            startHidForegroundServiceIfPermitted()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         isControllerUiStarted = true
         applyWindowAndOrientationPrefs()
+        ensureLiveHidServiceBound()
         hidService?.setControllerUiVisible(true)
         registerSnapshotListenerIfNeeded()
     }
@@ -224,24 +242,22 @@ class GamepadActivity : Activity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         isOpeningSettings = false
+        ensureLiveHidServiceBound()
         syncFromPrefs()
         enableImmersiveMode()
 
-        hidService?.let { svc ->
-            svc.setTransportMode(prefs.transportMode)
-            svc.setProfile(prefs.effectiveProfile())
-            svc.setRumbleEnabled(prefs.rumbleEnabled)
-            svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
-            svc.refreshEnvironmentAndRegister()
-            if (connectionOverlay.visibility != View.VISIBLE) {
-                svc.autoConnectIfNeeded(
-                    lastBtAddress = prefs.lastBtAddress,
-                    lastWifiIp = prefs.lastWifiIp,
-                    lastWifiPort = prefs.lastWifiPort,
-                    lastWifiName = prefs.lastWifiName
-                )
-            }
-        }
+        hidService?.takeIf { it.isAlive() }?.resumeSessionForGameplay(
+            mode = prefs.transportMode,
+            profile = prefs.effectiveProfile(),
+            rumble = prefs.rumbleEnabled,
+            spoofEnabled = prefs.spoofControllerNameEnabled,
+            uiVisible = true,
+            shouldAutoConnect = connectionOverlay.visibility != View.VISIBLE,
+            lastBtAddress = prefs.lastBtAddress,
+            lastWifiIp = prefs.lastWifiIp,
+            lastWifiPort = prefs.lastWifiPort,
+            lastWifiName = prefs.lastWifiName
+        )
 
         startHidForegroundServiceIfPermitted()
         registerGyroSensorIfNeeded()

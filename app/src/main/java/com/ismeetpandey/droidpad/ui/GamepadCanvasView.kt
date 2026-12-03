@@ -12,7 +12,9 @@ import android.view.ViewConfiguration
 import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
 import com.ismeetpandey.droidpad.hid.ControlLayout
+import com.ismeetpandey.droidpad.hid.ControllerLayoutScale
 import com.ismeetpandey.droidpad.hid.ControllerProfile
+import com.ismeetpandey.droidpad.hid.LayoutScaleMetrics
 import com.ismeetpandey.droidpad.hid.GamepadButtons
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.GyroMath
@@ -111,6 +113,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
     // Layout geometry
     private var unitSize = 60f
+    private var lastMetrics: LayoutScaleMetrics? = null
     private var hasLeftStick = true
     private var hasRightStick = true
     private var hasDpad = true
@@ -272,10 +275,12 @@ class GamepadCanvasView @JvmOverloads constructor(
         if (gyroMode == mode) return
         gyroMode = mode
         if (width > 0 && height > 0) {
-            val wf = width.toFloat()
-            val hf = height.toFloat()
-            val unit = min(wf / 16f, hf / 9f)
-            layoutHudRects(wf, unit, unit * 0.24f, wf * 0.04f, unit * 2.15f)
+            val metrics = lastMetrics ?: ControllerLayoutScale.compute(
+                width.toFloat(),
+                height.toFloat(),
+                resources.displayMetrics.density
+            )
+            layoutHudRects(width.toFloat(), metrics)
         }
         invalidate()
     }
@@ -358,30 +363,32 @@ class GamepadCanvasView @JvmOverloads constructor(
     private fun buildGeometryForLayout(w: Int, h: Int) {
         val wf = w.toFloat()
         val hf = h.toFloat()
-        val unit = min(wf / 16f, hf / 9f)
+        val m = ControllerLayoutScale.compute(wf, hf, resources.displayMetrics.density)
+        lastMetrics = m
+        val unit = m.unit
         unitSize = unit
 
         buttons.clear()
 
         // Top HUD Pills (separated non-overlapping pills centered between shoulder triggers)
-        val topMargin = unit * 0.24f
-        val hudH = unit * 0.80f
+        val topMargin = m.topMargin
+        val hudH = m.hudHeight
         val trigMarginX = wf * 0.04f
-        val trigW = unit * 2.15f
-        layoutHudRects(wf, unit, topMargin, trigMarginX, trigW)
+        val trigW = m.triggerWidth
+        layoutHudRects(wf, m)
 
         // Center Select / Home / Start pill row
-        val sysW = unit * 1.32f
-        val sysH = unit * 0.60f
-        val sysY = topMargin + hudH + unit * 0.28f
-        addRectButton(GamepadButtons.BIT_SELECT, wf * 0.50f - sysW * 1.75f, sysY, wf * 0.50f - sysW * 0.75f, sysY + sysH, { it.selectLabel }, { it.secondaryColorHex })
+        val sysW = m.sysBtnWidth
+        val sysH = m.sysBtnHeight
+        val sysY = topMargin + hudH + unit * 0.24f
+        addRectButton(GamepadButtons.BIT_SELECT, wf * 0.50f - sysW * 1.72f, sysY, wf * 0.50f - sysW * 0.72f, sysY + sysH, { it.selectLabel }, { it.secondaryColorHex })
         addRectButton(GamepadButtons.BIT_HOME, wf * 0.50f - sysW * 0.50f, sysY, wf * 0.50f + sysW * 0.50f, sysY + sysH, { it.homeLabel }, { it.accentColorHex })
-        addRectButton(GamepadButtons.BIT_START, wf * 0.50f + sysW * 0.75f, sysY, wf * 0.50f + sysW * 1.75f, sysY + sysH, { it.startLabel }, { it.secondaryColorHex })
+        addRectButton(GamepadButtons.BIT_START, wf * 0.50f + sysW * 0.72f, sysY, wf * 0.50f + sysW * 1.72f, sysY + sysH, { it.startLabel }, { it.secondaryColorHex })
 
         when (controlLayout) {
-            ControlLayout.PRO_STANDARD -> buildProStandardLayout(wf, hf, unit, topMargin, trigMarginX, trigW)
-            ControlLayout.RACING_WHEEL -> buildRacingWheelLayout(wf, hf, unit, topMargin, trigMarginX, trigW)
-            ControlLayout.ARCADE_FIGHTER -> buildArcadeFighterLayout(wf, hf, unit, topMargin, trigMarginX, trigW)
+            ControlLayout.PRO_STANDARD -> buildProStandardLayout(wf, hf, m, topMargin, trigMarginX, trigW)
+            ControlLayout.RACING_WHEEL -> buildRacingWheelLayout(wf, hf, m, topMargin, trigMarginX, trigW)
+            ControlLayout.ARCADE_FIGHTER -> buildArcadeFighterLayout(wf, hf, m, topMargin, trigMarginX, trigW)
         }
 
         activeLeftAnchorX = restLeftCenterX
@@ -392,18 +399,19 @@ class GamepadCanvasView @JvmOverloads constructor(
 
     private fun layoutHudRects(
         wf: Float,
-        unit: Float,
-        topMargin: Float,
-        trigMarginX: Float,
-        trigW: Float
+        m: LayoutScaleMetrics
     ) {
-        val hudH = unit * 0.80f
+        val unit = m.unit
+        val topMargin = m.topMargin
+        val hudH = m.hudHeight
+        val trigMarginX = wf * 0.04f
+        val trigW = m.triggerWidth
         val leftShoulderRight = trigMarginX + trigW
         val rightShoulderLeft = wf - trigMarginX - trigW
-        val hudSpanLeft = max(wf * 0.19f, leftShoulderRight + unit * 0.20f)
-        val hudSpanRight = min(wf * 0.81f, rightShoulderLeft - unit * 0.20f)
-        val hudGap = unit * 0.14f
-        val maxHudTotalWidth = (rightShoulderLeft - leftShoulderRight - unit * 0.36f).coerceAtLeast(unit * 4.2f)
+        val hudSpanLeft = max(wf * 0.19f, leftShoulderRight + unit * 0.18f)
+        val hudSpanRight = min(wf * 0.81f, rightShoulderLeft - unit * 0.18f)
+        val hudGap = unit * 0.13f
+        val maxHudTotalWidth = (rightShoulderLeft - leftShoulderRight - unit * 0.32f).coerceAtLeast(unit * 4.2f)
         val hudTotalWidth = min((hudSpanRight - hudSpanLeft).coerceAtLeast(unit * 4.2f), maxHudTotalWidth)
 
         val recenterActive = gyroMode != GyroMode.OFF
@@ -444,39 +452,40 @@ class GamepadCanvasView @JvmOverloads constructor(
     private fun buildProStandardLayout(
         wf: Float,
         hf: Float,
-        unit: Float,
+        m: LayoutScaleMetrics,
         topMargin: Float,
         trigMarginX: Float,
         trigW: Float
     ) {
+        val unit = m.unit
         hasLeftStick = true
         hasRightStick = true
         hasDpad = true
         hasSteeringWheel = false
         isTallPedalMode = false
 
-        stickOuterRadius = unit * 1.62f
-        stickKnobRadius = unit * 0.66f
-        dpadRadius = unit * 1.40f
+        stickOuterRadius = m.stickOuterRadius
+        stickKnobRadius = m.stickKnobRadius
+        dpadRadius = m.dpadRadius
 
         restLeftCenterX = wf * 0.16f
-        restLeftCenterY = hf * 0.63f
+        restLeftCenterY = hf * 0.64f
 
         dpadCenterX = wf * 0.355f
-        dpadCenterY = hf * 0.73f
+        dpadCenterY = hf * 0.74f
 
         restRightCenterX = wf * 0.64f
-        restRightCenterY = hf * 0.73f
+        restRightCenterY = hf * 0.74f
 
         val faceCenterX = wf * 0.845f
-        val faceCenterY = hf * 0.61f
-        val faceOffset = unit * 1.16f
-        val faceBtnR = unit * 0.60f
+        val faceCenterY = hf * 0.62f
+        val faceOffset = m.faceOffset
+        val faceBtnR = m.faceBtnRadius
 
-        // Analog L2 / R2 bars + digital L1 / R1 bumpers
-        val trigH = unit * 0.94f
-        val bumpH = unit * 0.68f
-        val bumpY = topMargin + trigH + unit * 0.16f
+        // Analog L2 / R2 bars + digital L1 / R1 bumpers scaled by screen size
+        val trigH = m.triggerHeight
+        val bumpH = m.bumperHeight
+        val bumpY = topMargin + trigH + unit * 0.14f
         leftTriggerRect.set(trigMarginX, topMargin, trigMarginX + trigW, topMargin + trigH)
         rightTriggerRect.set(wf - trigMarginX - trigW, topMargin, wf - trigMarginX, topMargin + trigH)
 
@@ -484,16 +493,16 @@ class GamepadCanvasView @JvmOverloads constructor(
         addRectButton(GamepadButtons.BIT_R1, wf - trigMarginX - trigW, bumpY, wf - trigMarginX, bumpY + bumpH, { it.r1Label }, { it.accentColorHex })
 
         // Extended floating stick quadrants
-        val leftZoneLeft = unit * 0.25f
-        val leftZoneTop = bumpY + bumpH + unit * 0.20f
+        val leftZoneLeft = unit * 0.22f
+        val leftZoneTop = bumpY + bumpH + unit * 0.16f
         val leftZoneRight = max(leftZoneLeft + unit, dpadCenterX - dpadRadius * 0.92f)
-        val leftZoneBottom = max(leftZoneTop + unit, hf - unit * 0.25f)
+        val leftZoneBottom = max(leftZoneTop + unit, hf - unit * 0.20f)
         leftStickZoneRect.set(leftZoneLeft, leftZoneTop, leftZoneRight, leftZoneBottom)
 
-        val rightZoneLeft = dpadCenterX + dpadRadius * 1.05f
+        val rightZoneLeft = dpadCenterX + dpadRadius * 1.04f
         val rightZoneTop = hf * 0.38f
-        val rightZoneRight = max(rightZoneLeft + unit, faceCenterX - faceOffset - faceBtnR * 0.55f)
-        val rightZoneBottom = max(rightZoneTop + unit, hf - unit * 0.25f)
+        val rightZoneRight = max(rightZoneLeft + unit, faceCenterX - faceOffset - faceBtnR * 0.62f)
+        val rightZoneBottom = max(rightZoneTop + unit, hf - unit * 0.20f)
         rightStickZoneRect.set(rightZoneLeft, rightZoneTop, rightZoneRight, rightZoneBottom)
 
         // Face buttons diamond
@@ -503,9 +512,9 @@ class GamepadCanvasView @JvmOverloads constructor(
         addRoundButton(GamepadButtons.BIT_NORTH, faceCenterX, faceCenterY - faceOffset, faceBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
 
         // L3 & R3 placed cleanly above floating stick quadrants in the upper-inner pockets
-        val thumbR = unit * 0.43f
-        val sysRowY = topMargin + unit * 0.80f + unit * 0.28f + unit * 0.30f
-        val sysHalfOuter = unit * 1.32f * 1.75f
+        val thumbR = m.thumbBtnRadius
+        val sysRowY = topMargin + m.hudHeight + unit * 0.24f + m.sysBtnHeight * 0.5f
+        val sysHalfOuter = m.sysBtnWidth * 1.72f
         val leftPocketCenter = ((trigMarginX + trigW) + (wf * 0.50f - sysHalfOuter)) * 0.5f
         val rightPocketCenter = ((wf * 0.50f + sysHalfOuter) + (wf - trigMarginX - trigW)) * 0.5f
         addRoundButton(GamepadButtons.BIT_L3, leftPocketCenter, sysRowY, thumbR, { "L3" }, { it.secondaryColorHex })
@@ -515,11 +524,12 @@ class GamepadCanvasView @JvmOverloads constructor(
     private fun buildRacingWheelLayout(
         wf: Float,
         hf: Float,
-        unit: Float,
+        m: LayoutScaleMetrics,
         topMargin: Float,
         trigMarginX: Float,
         trigW: Float
     ) {
+        val unit = m.unit
         hasLeftStick = false
         hasRightStick = false
         hasDpad = false
@@ -528,28 +538,28 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         wheelCenterX = wf * 0.20f
         wheelCenterY = hf * 0.62f
-        wheelRadius = unit * 2.40f
+        wheelRadius = m.wheelRadius
 
         // L1 / R1 paddle shifters
-        val paddleY = topMargin + unit * 0.15f
-        val paddleH = unit * 0.85f
+        val paddleY = topMargin + unit * 0.14f
+        val paddleH = max(m.bumperHeight, unit * 0.85f)
         addRectButton(GamepadButtons.BIT_L1, trigMarginX, paddleY, trigMarginX + trigW, paddleY + paddleH, { it.l1Label }, { it.accentColorHex })
         addRectButton(GamepadButtons.BIT_R1, wf - trigMarginX - trigW, paddleY, wf - trigMarginX, paddleY + paddleH, { it.r1Label }, { it.accentColorHex })
 
         // Tall vertical Brake (L2) and Throttle (R2) analog slide gauges
-        val pedalW = unit * 1.45f
-        val pedalH = unit * 3.25f
+        val pedalW = m.pedalWidth
+        val pedalH = m.pedalHeight
         val pedalTop = hf * 0.56f - pedalH * 0.45f
         val r2Right = wf - trigMarginX
-        val l2Right = r2Right - pedalW - unit * 0.45f
+        val l2Right = r2Right - pedalW - unit * 0.42f
         leftTriggerRect.set(l2Right - pedalW, pedalTop, l2Right, pedalTop + pedalH)
         rightTriggerRect.set(r2Right - pedalW, pedalTop, r2Right, pedalTop + pedalH)
 
-        // Compact A/B/X/Y diamond in center-right
+        // Scaled A/B/X/Y diamond in center-right
         val faceCenterX = wf * 0.53f
         val faceCenterY = hf * 0.64f
-        val faceOffset = unit * 0.98f
-        val faceBtnR = unit * 0.52f
+        val faceOffset = m.racingFaceOffset
+        val faceBtnR = m.racingFaceBtnRadius
         addRoundButton(GamepadButtons.BIT_SOUTH, faceCenterX, faceCenterY + faceOffset, faceBtnR, { it.southLabel }, { it.accentColorHex })
         addRoundButton(GamepadButtons.BIT_EAST, faceCenterX + faceOffset, faceCenterY, faceBtnR, { it.eastLabel }, { 0xFFEF4444.toInt() })
         addRoundButton(GamepadButtons.BIT_WEST, faceCenterX - faceOffset, faceCenterY, faceBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
@@ -559,7 +569,7 @@ class GamepadCanvasView @JvmOverloads constructor(
     private fun buildArcadeFighterLayout(
         wf: Float,
         hf: Float,
-        unit: Float,
+        m: LayoutScaleMetrics,
         topMargin: Float,
         trigMarginX: Float,
         trigW: Float
@@ -570,26 +580,26 @@ class GamepadCanvasView @JvmOverloads constructor(
         hasSteeringWheel = false
         isTallPedalMode = false
 
-        // Oversized 8-way fight D-pad on left
+        // Oversized 8-way fight D-pad on left scaled for screen size
         dpadCenterX = wf * 0.22f
-        dpadCenterY = hf * 0.62f
-        dpadRadius = unit * 2.10f
+        dpadCenterY = hf * 0.63f
+        dpadRadius = m.arcadeDpadRadius
 
         // Analog L2 / R2 bars in upper corners
-        val trigH = unit * 0.95f
+        val trigH = m.triggerHeight
         leftTriggerRect.set(trigMarginX, topMargin, trigMarginX + trigW, topMargin + trigH)
         rightTriggerRect.set(wf - trigMarginX - trigW, topMargin, wf - trigMarginX, topMargin + trigH)
 
         // 6-button 2x3 fight grid on right (Top: X, Y, RB | Bottom: A, B, LB)
-        val colSpacing = unit * 1.82f
-        val rowSpacing = unit * 1.92f
+        val colSpacing = m.arcadeColSpacing
+        val rowSpacing = m.arcadeRowSpacing
         val gridRightCenter = wf * 0.87f
         val col1X = gridRightCenter - colSpacing * 2f
         val col2X = gridRightCenter - colSpacing
         val col3X = gridRightCenter
         val row1Y = hf * 0.50f
         val row2Y = row1Y + rowSpacing
-        val fightBtnR = unit * 0.74f
+        val fightBtnR = m.arcadeBtnRadius
 
         addRoundButton(GamepadButtons.BIT_WEST, col1X, row1Y, fightBtnR, { it.westLabel }, { 0xFF38BDF8.toInt() })
         addRoundButton(GamepadButtons.BIT_NORTH, col2X, row1Y, fightBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
@@ -715,19 +725,32 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         hudTextSb.setLength(0)
         if (isWifi) {
+            val isWifiLive = snapshot.wifiState == WifiConnectionState.CONNECTED
             hudTextSb.append("Wi-Fi • ")
             val wifiName = snapshot.connectedWifiHost?.pcName
             hudTextSb.append(wifiName ?: snapshot.wifiState.label)
+            hudTextSb.append(" • ")
+            if (isWifiLive && snapshot.reportHz > 0) {
+                hudTextSb.append(snapshot.reportHz)
+                hudTextSb.append("Hz")
+            } else if (!isWifiLive) {
+                hudTextSb.append("Tap to Connect")
+            } else {
+                hudTextSb.append("Standby")
+            }
         } else {
+            val isBtLive = snapshot.state == HidConnectionState.CONNECTED
             hudTextSb.append("BT • ")
             hudTextSb.append(snapshot.connectedDeviceName ?: snapshot.state.label)
-        }
-        hudTextSb.append(" • ")
-        if (snapshot.reportHz > 0) {
-            hudTextSb.append(snapshot.reportHz)
-            hudTextSb.append("Hz")
-        } else {
-            hudTextSb.append("Standby")
+            hudTextSb.append(" • ")
+            if (isBtLive && snapshot.reportHz > 0) {
+                hudTextSb.append(snapshot.reportHz)
+                hudTextSb.append("Hz")
+            } else if (!isBtLive) {
+                hudTextSb.append("Tap to Connect")
+            } else {
+                hudTextSb.append("Ready")
+            }
         }
         hudTextSb.append(" ▾")
 

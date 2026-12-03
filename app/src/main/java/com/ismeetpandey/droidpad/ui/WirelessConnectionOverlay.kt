@@ -46,6 +46,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     private var lastRenderedWifiSignature: String? = null
     private var lastRenderedBtSignature: String? = null
     private var lastGuideHealth: BtIdentityHealth = BtIdentityHealth.DISABLED
+    private var lastOverlaySnapshot: HidServiceSnapshot? = null
 
     private val btnOverlayDisconnect: Button
     private val btnModeBluetooth: Button
@@ -69,11 +70,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
     private val btnOverlayDiscoverable: Button
     private val overlayBtDevicesContainer: LinearLayout
 
-    private val btnOverlayAutoBestMetadata: Button
-    private val btnOverlayProfileXbox: Button
-    private val btnOverlayProfilePs: Button
-    private val btnOverlayProfileSwitch: Button
-    private val btnOverlayProfileArcade: Button
+    private val tvOverlayIdentityLocked: TextView
 
     private val btnLayoutPro: Button
     private val btnLayoutRacing: Button
@@ -109,11 +106,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         btnOverlayDiscoverable = findViewById(R.id.btnOverlayDiscoverable)
         overlayBtDevicesContainer = findViewById(R.id.overlayBtDevicesContainer)
 
-        btnOverlayAutoBestMetadata = findViewById(R.id.btnOverlayAutoBestMetadata)
-        btnOverlayProfileXbox = findViewById(R.id.btnOverlayProfileXbox)
-        btnOverlayProfilePs = findViewById(R.id.btnOverlayProfilePs)
-        btnOverlayProfileSwitch = findViewById(R.id.btnOverlayProfileSwitch)
-        btnOverlayProfileArcade = findViewById(R.id.btnOverlayProfileArcade)
+        tvOverlayIdentityLocked = findViewById(R.id.tvOverlayIdentityLocked)
 
         btnLayoutPro = findViewById(R.id.btnLayoutPro)
         btnLayoutRacing = findViewById(R.id.btnLayoutRacing)
@@ -178,8 +171,33 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         }
 
         btnOverlayDiscoverable.setOnClickListener {
-            hidService?.ensureControllerBtIdentityApplied()
-            onDiscoverableRequested?.invoke()
+            val snap = lastOverlaySnapshot ?: hidService?.getSnapshot()
+            when {
+                snap == null || snap.state == HidConnectionState.REGISTERING ||
+                    snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+                    Toast.makeText(context, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
+                }
+                snap.state == HidConnectionState.BT_DISABLED ||
+                    lastGuideHealth == BtIdentityHealth.BT_OFF ||
+                    lastGuideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                    onEnableBluetoothRequested?.invoke()
+                }
+                lastGuideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                    Toast.makeText(
+                        context,
+                        "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onOpenBluetoothSettingsRequested?.invoke()
+                }
+                !isDiscoverableReady(snap) -> {
+                    Toast.makeText(context, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()
+                }
+                else -> {
+                    hidService?.ensureControllerBtIdentityApplied()
+                    onDiscoverableRequested?.invoke()
+                }
+            }
         }
 
         btnOverlayBtGuidePrimary.setOnClickListener {
@@ -200,20 +218,6 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         btnOverlayBtGuideSecondary.setOnClickListener {
             onOpenBluetoothSettingsRequested?.invoke()
         }
-
-        btnOverlayAutoBestMetadata.setOnClickListener {
-            prefs?.let {
-                it.autoBestMetadataEnabled = true
-                it.profile = ControllerProfile.UNIVERSAL_XBOX
-            }
-            highlightProfile(ControllerProfile.UNIVERSAL_XBOX)
-            hidService?.setProfile(ControllerProfile.UNIVERSAL_XBOX, reconnectHost = true)
-            onProfileChanged?.invoke(ControllerProfile.UNIVERSAL_XBOX)
-        }
-        btnOverlayProfileXbox.setOnClickListener { selectProfile(ControllerProfile.UNIVERSAL_XBOX) }
-        btnOverlayProfilePs.setOnClickListener { selectProfile(ControllerProfile.PLAYSTATION_STYLE) }
-        btnOverlayProfileSwitch.setOnClickListener { selectProfile(ControllerProfile.SWITCH_STYLE) }
-        btnOverlayProfileArcade.setOnClickListener { selectProfile(ControllerProfile.MOBILE_ARCADE) }
 
         btnLayoutPro.setOnClickListener { selectLayout(ControlLayout.PRO_STANDARD) }
         btnLayoutRacing.setOnClickListener { selectLayout(ControlLayout.RACING_WHEEL) }
@@ -265,7 +269,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         val store = prefs ?: return
         val effective = store.effectiveProfile()
         updateTransportVisibility(store.transportMode)
-        highlightProfile(effective)
+        updateLockedIdentityLabel(effective)
         updateBroadcastChipFromPrefs(effective)
         highlightLayout(store.controlLayout)
         highlightGyro(store.gyroMode)
@@ -275,13 +279,15 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         if (!etManualPort.hasFocus()) {
             etManualPort.setText(store.lastWifiPort.toString())
         }
+        updateOverlayDiscoverableButtonState(lastOverlaySnapshot ?: hidService?.getSnapshot())
     }
 
     fun render(snap: HidServiceSnapshot) {
+        lastOverlaySnapshot = snap
         if (visibility != View.VISIBLE) return
 
         updateTransportVisibility(snap.transportMode)
-        highlightProfile(snap.activeProfile)
+        updateLockedIdentityLabel(snap.activeProfile)
         prefs?.let {
             highlightLayout(it.controlLayout)
             highlightGyro(it.gyroMode)
@@ -458,6 +464,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         }
 
         renderOverlayBtGuide(snap)
+        updateOverlayDiscoverableButtonState(snap)
 
         val signature = if (snap.pairedDevices.isEmpty()) {
             "EMPTY"
@@ -618,29 +625,64 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         sectionOverlayProfile.visibility = if (isWifi) View.GONE else View.VISIBLE
     }
 
-    private fun selectProfile(profile: ControllerProfile) {
-        if (profile != ControllerProfile.UNIVERSAL_XBOX) {
-            prefs?.autoBestMetadataEnabled = false
-        }
-        prefs?.profile = profile
-        highlightProfile(profile)
-        hidService?.setProfile(profile, reconnectHost = true)
-        onProfileChanged?.invoke(profile)
+    private fun updateLockedIdentityLabel(profile: ControllerProfile) {
+        val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
+        val identityLabel = if (spoofEnabled) profile.btDeviceName else "Phone Default"
+        tvOverlayIdentityLocked.text = context.getString(R.string.bt_overlay_identity_locked_fmt, identityLabel)
     }
 
-    private fun highlightProfile(profile: ControllerProfile) {
-        val autoBestActive = (prefs?.autoBestMetadataEnabled ?: true) &&
-            profile == ControllerProfile.UNIVERSAL_XBOX
-        applyChipState(btnOverlayAutoBestMetadata, autoBestActive)
-        btnOverlayAutoBestMetadata.text = if (autoBestActive) {
-            "✓ ${context.getString(R.string.btn_auto_best_metadata)}"
-        } else {
-            context.getString(R.string.btn_auto_best_metadata)
+    private fun isDiscoverableReady(snap: HidServiceSnapshot?): Boolean {
+        if (snap == null) return false
+        if (snap.transportMode != TransportMode.BLUETOOTH_HID) return false
+        val hidReady = snap.state == HidConnectionState.READY ||
+            snap.state == HidConnectionState.CONNECTED
+        if (!hidReady) return false
+        val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
+        if (!spoofEnabled) return true
+        return snap.btIdentityHealth == BtIdentityHealth.VERIFIED_CONTROLLER ||
+            snap.btIdentityHealth == BtIdentityHealth.OEM_RENAME_BLOCKED
+    }
+
+    private fun updateOverlayDiscoverableButtonState(snap: HidServiceSnapshot?) {
+        val guideHealth = when {
+            snap == null -> BtIdentityHealth.DISABLED
+            snap.transportMode != TransportMode.BLUETOOTH_HID -> BtIdentityHealth.DISABLED
+            snap.state == HidConnectionState.PERMISSION_REQUIRED ||
+                snap.state == HidConnectionState.UNSUPPORTED -> BtIdentityHealth.DISABLED
+            snap.state == HidConnectionState.BT_DISABLED &&
+                snap.btIdentityHealth == BtIdentityHealth.DISABLED -> BtIdentityHealth.BT_OFF
+            else -> snap.btIdentityHealth
         }
-        applyChipState(btnOverlayProfileXbox, profile == ControllerProfile.UNIVERSAL_XBOX)
-        applyChipState(btnOverlayProfilePs, profile == ControllerProfile.PLAYSTATION_STYLE)
-        applyChipState(btnOverlayProfileSwitch, profile == ControllerProfile.SWITCH_STYLE)
-        applyChipState(btnOverlayProfileArcade, profile == ControllerProfile.MOBILE_ARCADE)
+        when {
+            snap == null || snap.state == HidConnectionState.REGISTERING ||
+                snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_preparing)
+                btnOverlayDiscoverable.isEnabled = false
+                btnOverlayDiscoverable.alpha = 0.55f
+            }
+            snap.state == HidConnectionState.BT_DISABLED ||
+                guideHealth == BtIdentityHealth.BT_OFF ||
+                guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.hero_action_turn_on_bt)
+                btnOverlayDiscoverable.isEnabled = true
+                btnOverlayDiscoverable.alpha = 1.0f
+            }
+            guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_cycle_first)
+                btnOverlayDiscoverable.isEnabled = true
+                btnOverlayDiscoverable.alpha = 1.0f
+            }
+            isDiscoverableReady(snap) -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_make_discoverable)
+                btnOverlayDiscoverable.isEnabled = true
+                btnOverlayDiscoverable.alpha = 1.0f
+            }
+            else -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_preparing)
+                btnOverlayDiscoverable.isEnabled = false
+                btnOverlayDiscoverable.alpha = 0.55f
+            }
+        }
     }
 
     private fun selectLayout(layout: ControlLayout) {
