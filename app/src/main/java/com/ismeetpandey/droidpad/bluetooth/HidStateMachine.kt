@@ -2,6 +2,7 @@ package com.ismeetpandey.droidpad.bluetooth
 
 import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.HidDescriptors
+import com.ismeetpandey.droidpad.hid.TransportMode
 
 /**
  * Pure Kotlin state machine governing Bluetooth HID readiness, SDP registration,
@@ -21,6 +22,34 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
 
         fun shouldReconcileStaleBtLink(consecutiveFailures: Int, isProfileConnected: Boolean): Boolean =
             consecutiveFailures >= STALE_SEND_FAILURE_THRESHOLD && !isProfileConnected
+
+        fun reconcileSnapshotState(
+            currentState: HidConnectionState,
+            isAppRegistered: Boolean,
+            hasLiveOsDevice: Boolean
+        ): HidConnectionState {
+            val isGated = currentState == HidConnectionState.UNSUPPORTED ||
+                currentState == HidConnectionState.PERMISSION_REQUIRED ||
+                currentState == HidConnectionState.BT_DISABLED
+            if (isGated) return currentState
+            return when {
+                hasLiveOsDevice -> HidConnectionState.CONNECTED
+                isAppRegistered && currentState == HidConnectionState.REGISTERING -> HidConnectionState.READY
+                else -> currentState
+            }
+        }
+
+        fun shouldReconcileBtTick(
+            transportMode: TransportMode,
+            currentState: HidConnectionState,
+            hasProxy: Boolean
+        ): Boolean =
+            hasProxy &&
+                transportMode == TransportMode.BLUETOOTH_HID &&
+                (currentState == HidConnectionState.CONNECTED ||
+                    currentState == HidConnectionState.CONNECTING ||
+                    currentState == HidConnectionState.READY ||
+                    currentState == HidConnectionState.REGISTERING)
     }
 
     var state: HidConnectionState = HidConnectionState.REGISTERING

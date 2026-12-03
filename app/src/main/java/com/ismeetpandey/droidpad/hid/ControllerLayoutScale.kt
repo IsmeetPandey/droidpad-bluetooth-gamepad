@@ -61,33 +61,33 @@ object ControllerLayoutScale {
         val baseUnit = min(safeW / 15.2f, safeH / 8.4f)
         val unit = baseUnit * scaleFactor
 
-        val topMargin = min(unit * 0.24f, safeH * 0.032f)
+        val topMargin = min(unit * 0.22f, safeH * 0.030f)
         val hudHeight = min(max(34f * safeDensity, unit * 0.84f), safeH * 0.115f)
-        val triggerWidth = min(unit * 2.26f, safeW * 0.175f)
-        val triggerHeight = min(max(36f * safeDensity, unit * 0.98f), safeH * 0.135f)
-        val bumperHeight = min(max(32f * safeDensity, unit * 0.72f), safeH * 0.105f)
-        val sysBtnWidth = min(max(44f * safeDensity, unit * 1.38f), safeW * 0.11f)
-        val sysBtnHeight = min(max(28f * safeDensity, unit * 0.64f), safeH * 0.095f)
+        val triggerWidth = min(unit * 2.38f, safeW * 0.182f)
+        val triggerHeight = min(max(40f * safeDensity, unit * 1.06f), safeH * 0.142f)
+        val bumperHeight = min(max(36f * safeDensity, unit * 0.80f), safeH * 0.112f)
+        val sysBtnWidth = min(max(48f * safeDensity, unit * 1.44f), safeW * 0.115f)
+        val sysBtnHeight = min(max(32f * safeDensity, unit * 0.72f), safeH * 0.105f)
 
-        val stickOuterRadius = min(max(42f * safeDensity, unit * 1.70f), min(safeW * 0.115f, safeH * 0.25f))
-        val stickKnobRadius = stickOuterRadius * 0.41f
-        val dpadRadius = min(max(38f * safeDensity, unit * 1.48f), min(safeW * 0.10f, safeH * 0.22f))
+        val stickOuterRadius = min(max(44f * safeDensity, unit * 1.72f), min(safeW * 0.116f, safeH * 0.252f))
+        val stickKnobRadius = stickOuterRadius * 0.42f
+        val dpadRadius = min(max(42f * safeDensity, unit * 1.58f), min(safeW * 0.106f, safeH * 0.232f))
 
-        val faceBtnRadius = min(max(20f * safeDensity, unit * 0.66f), min(safeW * 0.048f, safeH * 0.105f))
-        val faceOffset = min(max(faceBtnRadius * 1.94f, unit * 1.24f), min(safeW * 0.098f, safeH * 0.21f))
-            .coerceAtLeast(faceBtnRadius * 1.65f)
-        val thumbBtnRadius = min(max(19f * safeDensity, unit * 0.48f), min(safeW * 0.042f, safeH * 0.088f))
+        val faceBtnRadius = min(max(24f * safeDensity, unit * 0.78f), min(safeW * 0.056f, safeH * 0.120f))
+        val faceOffset = min(max(faceBtnRadius * 1.88f, unit * 1.38f), min(safeW * 0.108f, safeH * 0.225f))
+            .coerceAtLeast(faceBtnRadius * 1.58f)
+        val thumbBtnRadius = min(max(22f * safeDensity, unit * 0.54f), min(safeW * 0.046f, safeH * 0.096f))
 
         val wheelRadius = min(max(68f * safeDensity, unit * 2.48f), min(safeW * 0.165f, safeH * 0.34f))
-        val pedalWidth = min(max(46f * safeDensity, unit * 1.52f), safeW * 0.12f)
-        val pedalHeight = min(max(110f * safeDensity, unit * 3.35f), safeH * 0.46f)
-        val racingFaceBtnRadius = min(max(19f * safeDensity, unit * 0.58f), min(safeW * 0.044f, safeH * 0.095f))
-        val racingFaceOffset = max(racingFaceBtnRadius * 1.92f, min(unit * 1.08f, safeW * 0.082f))
+        val pedalWidth = min(max(48f * safeDensity, unit * 1.56f), safeW * 0.125f)
+        val pedalHeight = min(max(112f * safeDensity, unit * 3.40f), safeH * 0.47f)
+        val racingFaceBtnRadius = min(max(22f * safeDensity, unit * 0.68f), min(safeW * 0.050f, safeH * 0.110f))
+        val racingFaceOffset = max(racingFaceBtnRadius * 1.86f, min(unit * 1.22f, safeW * 0.092f))
 
         val arcadeDpadRadius = min(max(56f * safeDensity, unit * 2.16f), min(safeW * 0.145f, safeH * 0.30f))
-        val arcadeBtnRadius = min(max(24f * safeDensity, unit * 0.80f), min(safeW * 0.054f, safeH * 0.115f))
-        val arcadeColSpacing = max(arcadeBtnRadius * 2.16f, min(unit * 1.88f, safeW * 0.13f))
-        val arcadeRowSpacing = max(arcadeBtnRadius * 2.22f, min(unit * 1.98f, safeH * 0.26f))
+        val arcadeBtnRadius = min(max(27f * safeDensity, unit * 0.88f), min(safeW * 0.060f, safeH * 0.126f))
+        val arcadeColSpacing = max(arcadeBtnRadius * 2.16f, min(unit * 2.02f, safeW * 0.142f))
+        val arcadeRowSpacing = max(arcadeBtnRadius * 2.22f, min(unit * 2.12f, safeH * 0.28f))
 
         return LayoutScaleMetrics(
             unit = unit,

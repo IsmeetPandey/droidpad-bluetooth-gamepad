@@ -131,6 +131,10 @@ class HidGamepadService : Service() {
     private var activeDevice: BluetoothDevice? = null
     private var isAppRegistered = false
     private var isRegistering = false
+    @Volatile
+    private var pendingAutoReEnableAfterOff = false
+    @Volatile
+    private var attemptedAutoCycleOnLaunch = false
     private var pendingReregister = false
     private var desiredProfile: ControllerProfile = ControllerProfile.UNIVERSAL_XBOX
     private var registeredProfile: ControllerProfile? = null
@@ -206,10 +210,11 @@ class HidGamepadService : Service() {
                 }
             }
             val shouldReconcileBt = synchronized(stateLock) {
-                transportMode == TransportMode.BLUETOOTH_HID &&
-                    stateMachine.state == HidConnectionState.CONNECTED &&
-                    hidProxy != null &&
-                    activeDevice != null
+                HidStateMachine.shouldReconcileBtTick(
+                    transportMode = transportMode,
+                    currentState = stateMachine.state,
+                    hasProxy = hidProxy != null
+                )
             }
             if (shouldReconcileBt) {
                 runOnBtExecutor { reconcileActiveBtDeviceOnBtExecutor() }
@@ -248,7 +253,18 @@ class HidGamepadService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (isDestroyed) return
             when (intent?.action) {
-                BluetoothAdapter.ACTION_STATE_CHANGED,
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (state == BluetoothAdapter.STATE_OFF && pendingAutoReEnableAfterOff) {
+                        pendingAutoReEnableAfterOff = false
+                        mainHandler.postDelayed({
+                            if (!isDestroyed) {
+                                tryAutoEnableBluetooth()
+                            }
+                        }, 280L)
+                    }
+                    refreshEnvironmentAndRegister()
+                }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> refreshEnvironmentAndRegister()
                 BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED -> {
                     val newName = intent.getStringExtra(BluetoothAdapter.EXTRA_LOCAL_NAME)
@@ -865,13 +881,87 @@ class HidGamepadService : Service() {
         }
         if (hasBluetoothConnectPermission() && !btExecutor.isShutdown) {
             runCatching {
-                btExecutor.submit { disconnectCurrentDeviceOnBtExecutor() }
-                    .get(200L, TimeUnit.MILLISECONDS)
+                btExecutor.submit {
+                    disconnectCurrentDeviceOnBtExecutor()
+                    val proxy = synchronized(stateLock) { hidProxy }
+                    if (proxy != null && hasBluetoothConnectPermission()) {
+                        runCatching { proxy.unregisterApp() }
+                    }
+                    restoreOriginalBtNameOnBtExecutor(allowWhenDestroyed = true)
+                    disableBluetoothIfSupportedOnTeardown()
+                }.get(350L, TimeUnit.MILLISECONDS)
             }
         }
         btExecutor.shutdownNow()
         stopForegroundAndSelf()
         super.onTaskRemoved(rootIntent)
+    }
+
+    /**
+     * Disconnects active host, unregisters the HID SDP profile, restores the original
+     * Bluetooth adapter name, and disables Bluetooth radio on Android versions where the
+     * OS permits non-system apps to toggle the adapter (Android 9–12).
+     * Returns true if Bluetooth radio was turned off, or false if left on (e.g. Android 13+ restriction).
+     */
+    @Suppress("DEPRECATION")
+    fun tryAutoEnableBluetooth(): Boolean {
+        if (isDestroyed || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return false
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasBluetoothConnectPermission()) return false
+        if (isAdapterEnabledSafely(adapter)) return true
+        return runCatching { adapter.enable() }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    fun tryAutoCycleBluetooth(): Boolean {
+        if (isDestroyed || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return false
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasBluetoothConnectPermission()) return false
+        if (!isAdapterEnabledSafely(adapter)) {
+            return runCatching { adapter.enable() }.getOrDefault(false)
+        }
+        pendingAutoReEnableAfterOff = true
+        val started = runCatching { adapter.disable() }.getOrDefault(false)
+        if (!started) {
+            pendingAutoReEnableAfterOff = false
+        }
+        return started
+    }
+
+    @Suppress("DEPRECATION")
+    private fun disableBluetoothIfSupportedOnTeardown(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return false
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasBluetoothConnectPermission() || !isAdapterEnabledSafely(adapter)) return false
+        return runCatching { adapter.disable() }.getOrDefault(false)
+    }
+
+    fun exitAndRestoreBluetooth(disableBluetooth: Boolean = true, onComplete: ((btTurnedOff: Boolean) -> Unit)? = null) {
+        suppressAutoReconnect = true
+        synchronized(stateLock) {
+            pendingAutoBtAddress = null
+            pendingReconnectAddress = null
+        }
+        stopWifiDiscovery()
+        disconnectWifiHost()
+        if (hasBluetoothConnectPermission() && !btExecutor.isShutdown) {
+            btExecutor.execute {
+                disconnectCurrentDeviceOnBtExecutor()
+                val proxy = synchronized(stateLock) { hidProxy }
+                if (proxy != null && hasBluetoothConnectPermission()) {
+                    runCatching { proxy.unregisterApp() }
+                }
+                restoreOriginalBtNameOnBtExecutor(allowWhenDestroyed = true)
+                val turnedOff = if (disableBluetooth) disableBluetoothIfSupportedOnTeardown() else false
+                mainHandler.post {
+                    stopForegroundAndSelf()
+                    onComplete?.invoke(turnedOff)
+                }
+            }
+        } else {
+            stopForegroundAndSelf()
+            onComplete?.invoke(false)
+        }
     }
 
     override fun onDestroy() {
@@ -1429,7 +1519,7 @@ class HidGamepadService : Service() {
                 isBtNameSpoofed = false
                 resetLastReportBuffer()
             }
-            btIdentityMonitor.onEnvironmentUpdated(
+            val healthNow = btIdentityMonitor.onEnvironmentUpdated(
                 btEnabled = enabled,
                 hasPermission = hasPerm,
                 isBluetoothMode = transportMode == TransportMode.BLUETOOTH_HID,
@@ -1438,8 +1528,17 @@ class HidGamepadService : Service() {
                 observedName = currentAdapterName,
                 isAppRegistered = isAppRegistered
             )
+            healthNow
+        }.let { healthNow ->
+            closeProxyQuietly(adapter, proxyToClose)
+            if (healthNow == BtIdentityHealth.NEEDS_BT_CYCLE &&
+                !attemptedAutoCycleOnLaunch &&
+                synchronized(stateLock) { transportMode == TransportMode.BLUETOOTH_HID }
+            ) {
+                attemptedAutoCycleOnLaunch = true
+                tryAutoCycleBluetooth()
+            }
         }
-        closeProxyQuietly(adapter, proxyToClose)
 
         notifyListeners()
         updateNotification()
@@ -1462,7 +1561,9 @@ class HidGamepadService : Service() {
                     needProxy = hidProxy == null && !isProxyRequestInFlight
                     needRegister = hidProxy != null && !isAppRegistered && !isRegistering && !pendingReregister
                     hasProxy = hidProxy != null
-                    shouldReconcile = hidProxy != null && isAppRegistered && !pendingReregister
+                    shouldReconcile = hidProxy != null &&
+                        (isAppRegistered || stateMachine.state == HidConnectionState.REGISTERING) &&
+                        !pendingReregister
                     if (needProxy) {
                         isProxyRequestInFlight = true
                     }
@@ -1973,7 +2074,68 @@ class HidGamepadService : Service() {
             smState = stateMachine.state
             isReg = isAppRegistered
         }
-        if (proxy == null || !isReg) return
+        if (proxy == null) return
+
+        val osConnected = findConnectedHidDeviceOnProxy()
+        if (osConnected != null && (currentActive == null || smState != HidConnectionState.CONNECTED)) {
+            val changed = synchronized(stateLock) {
+                if (stateMachine.state == HidConnectionState.UNSUPPORTED ||
+                    stateMachine.state == HidConnectionState.PERMISSION_REQUIRED ||
+                    stateMachine.state == HidConnectionState.BT_DISABLED
+                ) {
+                    false
+                } else {
+                    isRegistering = false
+                    isAppRegistered = true
+                    if (registeredProfile == null) {
+                        registeredProfile = desiredProfile
+                    }
+                    stateMachine.onAppRegistered(true)
+                    activeDevice = osConnected
+                    pendingReconnectAddress = null
+                    pendingAutoBtAddress = null
+                    btConsecutiveSendFailures.set(0)
+                    if (::prefs.isInitialized && !osConnected.address.isNullOrBlank()) {
+                        prefs.lastBtAddress = osConnected.address
+                    }
+                    stateMachine.onDeviceConnectionChanged(
+                        osConnected.safeName(),
+                        osConnected.address,
+                        connected = true
+                    )
+                    true
+                }
+            }
+            if (changed) {
+                sendNeutralReportToDevice(proxy, osConnected)
+                notifyListeners()
+                updateNotification()
+            }
+            return
+        }
+
+        if (isReg && smState == HidConnectionState.REGISTERING) {
+            val promoted = synchronized(stateLock) {
+                val next = HidStateMachine.reconcileSnapshotState(
+                    currentState = stateMachine.state,
+                    isAppRegistered = isAppRegistered,
+                    hasLiveOsDevice = false
+                )
+                if (next == HidConnectionState.READY && stateMachine.state == HidConnectionState.REGISTERING) {
+                    stateMachine.onAppRegistered(true)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (promoted) {
+                notifyListeners()
+                updateNotification()
+            }
+            return
+        }
+
+        if (!isReg) return
 
         if (currentActive != null || smState == HidConnectionState.CONNECTED) {
             val liveState = if (currentActive != null) {
@@ -2004,32 +2166,6 @@ class HidGamepadService : Service() {
                     }
                 }
                 if (changed) {
-                    notifyListeners()
-                    updateNotification()
-                }
-            }
-        } else if (smState == HidConnectionState.READY) {
-            val osConnected = findConnectedHidDeviceOnProxy()
-            if (osConnected != null) {
-                val changed = synchronized(stateLock) {
-                    if (activeDevice == null && stateMachine.state == HidConnectionState.READY) {
-                        activeDevice = osConnected
-                        btConsecutiveSendFailures.set(0)
-                        if (::prefs.isInitialized && !osConnected.address.isNullOrBlank()) {
-                            prefs.lastBtAddress = osConnected.address
-                        }
-                        stateMachine.onDeviceConnectionChanged(
-                            osConnected.safeName(),
-                            osConnected.address,
-                            connected = true
-                        )
-                        true
-                    } else {
-                        false
-                    }
-                }
-                if (changed) {
-                    sendNeutralReportToDevice(proxy, osConnected)
                     notifyListeners()
                     updateNotification()
                 }

@@ -311,4 +311,50 @@ class HidStateMachineTest {
         assertNull(sm.connectedDeviceAddress)
         assertEquals("Connect failed — pair from host Bluetooth settings first", sm.errorMessage)
     }
+
+    @Test
+    fun reconcileSnapshotState_escapesStuckRegisteringWhenRegisteredOrConnected() {
+        // If OS proxy already has a connected device even while state machine was stuck in REGISTERING,
+        // reconciliation must immediately promote to CONNECTED.
+        assertEquals(
+            HidConnectionState.CONNECTED,
+            HidStateMachine.reconcileSnapshotState(
+                currentState = HidConnectionState.REGISTERING,
+                isAppRegistered = true,
+                hasLiveOsDevice = true
+            )
+        )
+        assertEquals(
+            HidConnectionState.CONNECTED,
+            HidStateMachine.reconcileSnapshotState(
+                currentState = HidConnectionState.REGISTERING,
+                isAppRegistered = false,
+                hasLiveOsDevice = true
+            )
+        )
+        // If SDP app is registered without an attached host, stuck REGISTERING must settle to READY.
+        assertEquals(
+            HidConnectionState.READY,
+            HidStateMachine.reconcileSnapshotState(
+                currentState = HidConnectionState.REGISTERING,
+                isAppRegistered = true,
+                hasLiveOsDevice = false
+            )
+        )
+        // BT ticker must reconcile across all active BT states, not just CONNECTED.
+        assertTrue(
+            HidStateMachine.shouldReconcileBtTick(
+                com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                HidConnectionState.REGISTERING,
+                hasProxy = true
+            )
+        )
+        assertFalse(
+            HidStateMachine.shouldReconcileBtTick(
+                com.ismeetpandey.droidpad.hid.TransportMode.WIFI_XINPUT,
+                HidConnectionState.CONNECTED,
+                hasProxy = true
+            )
+        )
+    }
 }

@@ -2,6 +2,7 @@ package com.ismeetpandey.droidpad
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -10,17 +11,21 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.View
@@ -112,7 +117,9 @@ class GamepadActivity : Activity(), SensorEventListener {
         }
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
 
         canvasView = GamepadCanvasView(this).apply {
             setProfile(prefs.effectiveProfile())
@@ -149,14 +156,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                 openFullSettings()
             }
             onExitRequested = {
-                clearExternalInputs()
-                canvasView.resetAllInputsAndNotify()
-                hidService?.sendEmptyReport()
-                hidService?.disconnectCurrentDevice()
-                hidService?.disconnectWifiHost()
-                hidService?.stopWifiDiscovery()
-                hidService?.stopForegroundNotificationIfIdle()
-                finish()
+                confirmAndHandleExit()
             }
         }
 
@@ -237,6 +237,7 @@ class GamepadActivity : Activity(), SensorEventListener {
         ensureLiveHidServiceBound()
         hidService?.setControllerUiVisible(true)
         registerSnapshotListenerIfNeeded()
+        hidService?.takeIf { it.isAlive() }?.getSnapshot()?.let { snapshotListener(it) }
     }
 
     override fun onResume() {
@@ -246,18 +247,21 @@ class GamepadActivity : Activity(), SensorEventListener {
         syncFromPrefs()
         enableImmersiveMode()
 
-        hidService?.takeIf { it.isAlive() }?.resumeSessionForGameplay(
-            mode = prefs.transportMode,
-            profile = prefs.effectiveProfile(),
-            rumble = prefs.rumbleEnabled,
-            spoofEnabled = prefs.spoofControllerNameEnabled,
-            uiVisible = true,
-            shouldAutoConnect = connectionOverlay.visibility != View.VISIBLE,
-            lastBtAddress = prefs.lastBtAddress,
-            lastWifiIp = prefs.lastWifiIp,
-            lastWifiPort = prefs.lastWifiPort,
-            lastWifiName = prefs.lastWifiName
-        )
+        hidService?.takeIf { it.isAlive() }?.let { svc ->
+            svc.resumeSessionForGameplay(
+                mode = prefs.transportMode,
+                profile = prefs.effectiveProfile(),
+                rumble = prefs.rumbleEnabled,
+                spoofEnabled = prefs.spoofControllerNameEnabled,
+                uiVisible = true,
+                shouldAutoConnect = connectionOverlay.visibility != View.VISIBLE,
+                lastBtAddress = prefs.lastBtAddress,
+                lastWifiIp = prefs.lastWifiIp,
+                lastWifiPort = prefs.lastWifiPort,
+                lastWifiName = prefs.lastWifiName
+            )
+            snapshotListener(svc.getSnapshot())
+        }
 
         startHidForegroundServiceIfPermitted()
         registerGyroSensorIfNeeded()
@@ -624,14 +628,79 @@ class GamepadActivity : Activity(), SensorEventListener {
                 Manifest.permission.CHANGE_WIFI_MULTICAST_STATE
             ) == PackageManager.PERMISSION_GRANTED
 
+    private fun confirmAndHandleExit() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Leave Gamepad?")
+            .setMessage("Choose whether to return to Setup or exit completely and restore your phone's Bluetooth name & state.")
+            .setNegativeButton("Keep Playing", null)
+            .setNeutralButton("Back to Setup") { _, _ ->
+                clearExternalInputs()
+                canvasView.resetAllInputsAndNotify()
+                hidService?.sendEmptyReport()
+                hidService?.disconnectCurrentDevice()
+                hidService?.disconnectWifiHost()
+                hidService?.stopWifiDiscovery()
+                hidService?.stopForegroundNotificationIfIdle()
+                finish()
+            }
+            .setPositiveButton("Exit & Restore BT") { _, _ ->
+                clearExternalInputs()
+                canvasView.resetAllInputsAndNotify()
+                hidService?.sendEmptyReport()
+                val svc = hidService
+                if (svc != null && svc.isAlive()) {
+                    svc.exitAndRestoreBluetooth(disableBluetooth = true) { turnedOff ->
+                        if (!turnedOff && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(
+                                this,
+                                "Bluetooth name restored & disconnected (Android 13+ requires manual BT toggle off)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        finishAffinity()
+                    }
+                } else {
+                    finishAffinity()
+                }
+            }
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
     private fun triggerHapticTick() {
+        if (::canvasView.isInitialized) {
+            canvasView.performHapticFeedback(
+                HapticFeedbackConstants.VIRTUAL_KEY,
+                HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+            )
+        }
         val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             getSystemService(VibratorManager::class.java)?.defaultVibrator
         } else {
-            @Suppress("DEPRECATION")
             getSystemService(Vibrator::class.java)
         } ?: return
-        vibrator.vibrate(VibrationEffect.createOneShot(12L, VibrationEffect.DEFAULT_AMPLITUDE))
+        if (!vibrator.hasVibrator()) return
+        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+        } else {
+            VibrationEffect.createOneShot(20L, 190)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build()
+                vibrator.vibrate(effect, attrs)
+            } else {
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                vibrator.vibrate(effect, audioAttrs)
+            }
+        } catch (_: RuntimeException) {
+            // Fallback already executed via View.performHapticFeedback above.
+        }
     }
 
     @Suppress("DEPRECATION")

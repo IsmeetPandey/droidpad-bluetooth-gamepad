@@ -203,8 +203,16 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
         btnOverlayBtGuidePrimary.setOnClickListener {
             when (lastGuideHealth) {
                 BtIdentityHealth.BT_OFF,
-                BtIdentityHealth.AWAITING_BT_ON -> onEnableBluetoothRequested?.invoke()
-                BtIdentityHealth.NEEDS_BT_CYCLE -> onOpenBluetoothSettingsRequested?.invoke()
+                BtIdentityHealth.AWAITING_BT_ON -> {
+                    if (hidService?.tryAutoEnableBluetooth() != true) {
+                        onEnableBluetoothRequested?.invoke()
+                    }
+                }
+                BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                    if (hidService?.tryAutoCycleBluetooth() != true) {
+                        onOpenBluetoothSettingsRequested?.invoke()
+                    }
+                }
                 BtIdentityHealth.OEM_RENAME_BLOCKED -> {
                     prefs?.transportMode = TransportMode.WIFI_XINPUT
                     hidService?.setTransportMode(TransportMode.WIFI_XINPUT)

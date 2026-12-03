@@ -148,6 +148,7 @@ class MainActivity : Activity() {
     private var notificationPromptDismissed = false
 
     private var allowInitialBtAutoReconnect = true
+    private var hasAttemptedAutoEnableBt = false
     private var lastRenderedWifiSignature: String? = null
     private var lastRenderedBtSignature: String? = null
     private var lastSnapshot: HidServiceSnapshot? = null
@@ -180,6 +181,15 @@ class MainActivity : Activity() {
                     lastWifiPort = prefs.lastWifiPort,
                     lastWifiName = prefs.lastWifiName
                 )
+                if (!hasAttemptedAutoEnableBt &&
+                    prefs.transportMode == TransportMode.BLUETOOTH_HID &&
+                    svc.getSnapshot().state == HidConnectionState.BT_DISABLED
+                ) {
+                    hasAttemptedAutoEnableBt = true
+                    if (!svc.tryAutoEnableBluetooth() && isActivityResumed) {
+                        requestEnableBluetooth()
+                    }
+                }
                 if (isActivityResumed && prefs.transportMode == TransportMode.WIFI_XINPUT) {
                     svc.startWifiDiscovery()
                 }
@@ -1467,8 +1477,20 @@ class MainActivity : Activity() {
         val snap = lastSnapshot ?: hidService?.getSnapshot() ?: return
         when (effectiveGuideHealth(snap)) {
             BtIdentityHealth.BT_OFF,
-            BtIdentityHealth.AWAITING_BT_ON -> requestEnableBluetooth()
-            BtIdentityHealth.NEEDS_BT_CYCLE -> openBluetoothSettings()
+            BtIdentityHealth.AWAITING_BT_ON -> {
+                if (hidService?.tryAutoEnableBluetooth() == true) {
+                    Toast.makeText(this, "Turning Bluetooth ON automatically…", Toast.LENGTH_SHORT).show()
+                } else {
+                    requestEnableBluetooth()
+                }
+            }
+            BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                if (hidService?.tryAutoCycleBluetooth() == true) {
+                    Toast.makeText(this, "Restarting Bluetooth OFF → ON automatically…", Toast.LENGTH_SHORT).show()
+                } else {
+                    openBluetoothSettings()
+                }
+            }
             BtIdentityHealth.OEM_RENAME_BLOCKED -> selectTransportMode(TransportMode.WIFI_XINPUT)
             else -> Unit
         }

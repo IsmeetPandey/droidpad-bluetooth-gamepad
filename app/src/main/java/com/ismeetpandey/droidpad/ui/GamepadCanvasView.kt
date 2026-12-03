@@ -191,24 +191,24 @@ class GamepadCanvasView @JvmOverloads constructor(
     private val hudTextSb = StringBuilder(96)
     private val triggerTextSb = StringBuilder(24)
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF05070B.toInt() }
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF1F293B.toInt()
+        color = 0xFF263244.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 4f
     }
-    private val fillSurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF101622.toInt() }
+    private val fillSurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val deadzonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x4400E5FF
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
     private val stickZoneHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x1A00E5FF
+        color = 0x1800E5FF
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
-    private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF172031.toInt() }
+    private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0D1117.toInt() }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF1F5F9.toInt()
         textAlign = Paint.Align.CENTER
@@ -218,7 +218,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         color = 0xFF94A3B8.toInt()
         textAlign = Paint.Align.CENTER
     }
-    private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE0101622.toInt() }
+    private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF1F5F9.toInt()
         textAlign = Paint.Align.LEFT
@@ -468,17 +468,17 @@ class GamepadCanvasView @JvmOverloads constructor(
         stickKnobRadius = m.stickKnobRadius
         dpadRadius = m.dpadRadius
 
-        restLeftCenterX = wf * 0.16f
-        restLeftCenterY = hf * 0.64f
+        restLeftCenterX = wf * 0.155f
+        restLeftCenterY = hf * 0.625f
 
-        dpadCenterX = wf * 0.355f
-        dpadCenterY = hf * 0.74f
+        dpadCenterX = wf * 0.35f
+        dpadCenterY = hf * 0.735f
 
-        restRightCenterX = wf * 0.64f
-        restRightCenterY = hf * 0.74f
+        restRightCenterX = wf * 0.625f
+        restRightCenterY = hf * 0.735f
 
-        val faceCenterX = wf * 0.845f
-        val faceCenterY = hf * 0.62f
+        val faceCenterX = wf * 0.828f
+        val faceCenterY = hf * 0.63f
         val faceOffset = m.faceOffset
         val faceBtnR = m.faceBtnRadius
 
@@ -593,11 +593,11 @@ class GamepadCanvasView @JvmOverloads constructor(
         // 6-button 2x3 fight grid on right (Top: X, Y, RB | Bottom: A, B, LB)
         val colSpacing = m.arcadeColSpacing
         val rowSpacing = m.arcadeRowSpacing
-        val gridRightCenter = wf * 0.87f
+        val gridRightCenter = wf * 0.89f
         val col1X = gridRightCenter - colSpacing * 2f
         val col2X = gridRightCenter - colSpacing
         val col3X = gridRightCenter
-        val row1Y = hf * 0.50f
+        val row1Y = hf * 0.52f
         val row2Y = row1Y + rowSpacing
         val fightBtnR = m.arcadeBtnRadius
 
@@ -741,7 +741,9 @@ class GamepadCanvasView @JvmOverloads constructor(
         } else {
             val isBtLive = snapshot.state == HidConnectionState.CONNECTED
             hudTextSb.append("BT • ")
-            hudTextSb.append(snapshot.connectedDeviceName ?: snapshot.state.label)
+            val btLabel = snapshot.connectedDeviceName
+                ?: if (snapshot.state == HidConnectionState.REGISTERING) "Preparing HID" else snapshot.state.label
+            hudTextSb.append(btLabel)
             hudTextSb.append(" • ")
             if (isBtLive && snapshot.reportHz > 0) {
                 hudTextSb.append(snapshot.reportHz)
@@ -819,27 +821,27 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
 
     private fun drawStick(canvas: Canvas, cx: Float, cy: Float, normX: Float, normY: Float) {
-        fillSurfacePaint.color = 0xFF101622.toInt()
+        fillSurfacePaint.color = Color.BLACK
         canvas.drawCircle(cx, cy, stickOuterRadius, fillSurfacePaint)
-        ringPaint.color = 0xFF1F293B.toInt()
+        ringPaint.color = 0xFF263244.toInt()
         canvas.drawCircle(cx, cy, stickOuterRadius, ringPaint)
         canvas.drawCircle(cx, cy, stickOuterRadius * deadzone, deadzonePaint)
 
         val kx = cx + normX * (stickOuterRadius - stickKnobRadius * 0.55f)
         val ky = cy + normY * (stickOuterRadius - stickKnobRadius * 0.55f)
-        knobPaint.color = if (normX != 0f || normY != 0f) profile.accentColorHex else 0xFF172031.toInt()
+        knobPaint.color = if (normX != 0f || normY != 0f) profile.accentColorHex else 0xFF0D1117.toInt()
         canvas.drawCircle(kx, ky, stickKnobRadius, knobPaint)
         ringPaint.color = profile.secondaryColorHex
         canvas.drawCircle(kx, ky, stickKnobRadius, ringPaint)
     }
 
     private fun drawSteeringWheel(canvas: Canvas, steerX: Float) {
-        fillSurfacePaint.color = 0xFF101622.toInt()
+        fillSurfacePaint.color = Color.BLACK
         canvas.drawCircle(wheelCenterX, wheelCenterY, wheelRadius, fillSurfacePaint)
 
         val rimThickness = wheelRadius * 0.14f
         ringPaint.strokeWidth = rimThickness
-        ringPaint.color = if (abs(steerX) > 0.05f) profile.accentColorHex else 0xFF1F293B.toInt()
+        ringPaint.color = if (abs(steerX) > 0.05f) profile.accentColorHex else 0xFF263244.toInt()
         canvas.drawCircle(wheelCenterX, wheelCenterY, wheelRadius - rimThickness * 0.5f, ringPaint)
 
         // Rotated wheel spokes & top center alignment stripe
@@ -863,7 +865,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         // Inner hub
         val hubR = wheelRadius * 0.28f
-        knobPaint.color = 0xFF172031.toInt()
+        knobPaint.color = 0xFF0D1117.toInt()
         canvas.drawCircle(wheelCenterX, wheelCenterY, hubR, knobPaint)
         ringPaint.strokeWidth = 4f
         ringPaint.color = profile.secondaryColorHex
@@ -879,14 +881,14 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
 
     private fun drawDpad(canvas: Canvas) {
-        fillSurfacePaint.color = 0xFF101622.toInt()
+        fillSurfacePaint.color = Color.BLACK
         canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius, fillSurfacePaint)
-        ringPaint.color = 0xFF1F293B.toInt()
+        ringPaint.color = 0xFF263244.toInt()
         canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius, ringPaint)
 
         val armW = dpadRadius * 0.34f
         val armL = dpadRadius * 0.78f
-        dpadActivePaint.color = 0xFF172031.toInt()
+        dpadActivePaint.color = 0xFF0E141E.toInt()
         canvas.drawRoundRect(dpadCenterX - armW, dpadCenterY - armL, dpadCenterX + armW, dpadCenterY + armL, 12f, 12f, dpadActivePaint)
         canvas.drawRoundRect(dpadCenterX - armL, dpadCenterY - armW, dpadCenterX + armL, dpadCenterY + armW, 12f, 12f, dpadActivePaint)
 
@@ -911,7 +913,7 @@ class GamepadCanvasView @JvmOverloads constructor(
     ) {
         if (rect.width() <= 0f || rect.height() <= 0f) return
 
-        fillSurfacePaint.color = 0xFF101622.toInt()
+        fillSurfacePaint.color = Color.BLACK
         canvas.drawRoundRect(rect, 16f, 16f, fillSurfacePaint)
 
         val clamped = value.coerceIn(0f, 1f)
@@ -950,7 +952,7 @@ class GamepadCanvasView @JvmOverloads constructor(
             canvas.drawText(subLabel, rect.centerX(), subY, subTextPaint)
         }
 
-        fillSurfacePaint.color = 0xFF101622.toInt()
+        fillSurfacePaint.color = Color.BLACK
     }
 
     private fun drawButtons(canvas: Canvas, activeMask: Int) {
@@ -958,7 +960,7 @@ class GamepadCanvasView @JvmOverloads constructor(
             val btn = buttons[i]
             val pressed = (activeMask and (1 shl btn.bit)) != 0
             val accent = btn.btnColor
-            fillSurfacePaint.color = if (pressed) accent else 0xFF101622.toInt()
+            fillSurfacePaint.color = if (pressed) accent else Color.BLACK
             ringPaint.color = accent
 
             if (btn.isRound) {
@@ -975,7 +977,7 @@ class GamepadCanvasView @JvmOverloads constructor(
             val yOffset = (textPaint.descent() + textPaint.ascent()) * 0.5f
             canvas.drawText(btn.btnLabel, btn.rect.centerX(), btn.rect.centerY() - yOffset, textPaint)
         }
-        fillSurfacePaint.color = 0xFF101622.toInt()
+        fillSurfacePaint.color = Color.BLACK
     }
 
     override fun performClick(): Boolean {
@@ -1007,7 +1009,18 @@ class GamepadCanvasView @JvmOverloads constructor(
                         pointerLastY[slot] = y
                         pointerMovedBeyondSlop[slot] = false
 
-                        if (hitZone == ZONE_BUTTON || hitZone == ZONE_ANALOG_LEFT || hitZone == ZONE_ANALOG_RIGHT) {
+                        if (hitZone == ZONE_BUTTON ||
+                            hitZone == ZONE_ANALOG_LEFT ||
+                            hitZone == ZONE_ANALOG_RIGHT ||
+                            hitZone == ZONE_LEFT_STICK ||
+                            hitZone == ZONE_RIGHT_STICK ||
+                            hitZone == ZONE_STEERING_WHEEL ||
+                            hitZone == ZONE_HUD_CONN ||
+                            hitZone == ZONE_HUD_GYRO ||
+                            hitZone == ZONE_HUD_GYRO_RECENTER ||
+                            hitZone == ZONE_HUD_SETTINGS ||
+                            hitZone == ZONE_HUD_EXIT
+                        ) {
                             onHapticTick?.invoke()
                         }
 
@@ -1241,7 +1254,11 @@ class GamepadCanvasView @JvmOverloads constructor(
                 normalizeCircleInto(x - dpadCenterX, y - dpadCenterY, dpadRadius)
                 dpadDx = normOutX
                 dpadDy = normOutY
+                val prevHat = currentHat
                 currentHat = InputMath.vectorToHatSwitch(normOutX, normOutY)
+                if (currentHat != prevHat && currentHat != HidDescriptors.HAT_NEUTRAL) {
+                    onHapticTick?.invoke()
+                }
             }
             ZONE_STEERING_WHEEL -> {
                 val steerSpan = max(wheelRadius * 0.90f, 1f)
@@ -1255,10 +1272,18 @@ class GamepadCanvasView @JvmOverloads constructor(
                 }
             }
             ZONE_ANALOG_LEFT -> {
+                val prevTrig = touchLeftTrigger
                 touchLeftTrigger = computeAnalogTriggerValue(slot, leftTriggerRect, y, isDown)
+                if (!isDown && prevTrig < 0.5f && touchLeftTrigger >= 0.5f) {
+                    onHapticTick?.invoke()
+                }
             }
             ZONE_ANALOG_RIGHT -> {
+                val prevTrig = touchRightTrigger
                 touchRightTrigger = computeAnalogTriggerValue(slot, rightTriggerRect, y, isDown)
+                if (!isDown && prevTrig < 0.5f && touchRightTrigger >= 0.5f) {
+                    onHapticTick?.invoke()
+                }
             }
         }
     }

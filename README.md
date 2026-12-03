@@ -1,4 +1,4 @@
-# DroidPad v2.7.0 — Dual Wireless Android Gamepad & Universal XInput Bridge
+# DroidPad v2.7.1 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -7,34 +7,36 @@
 
 **DroidPad** turns your Android phone into a low-latency, **100% wireless** pro game controller with **zero USB cables** and **no root** required, powered by a **Bluetooth-First + Universal XInput Architecture**:
 
-1. **Bluetooth Classic HID (`BLUETOOTH_HID` — Default & Zero-Wi-Fi):** Zero-driver, zero-Wi-Fi standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Windows, Linux, macOS, Steam, and Android TV — with **instant auto-reconnect on app launch**.
+1. **Bluetooth Classic HID (`BLUETOOTH_HID` — Default & Zero-Wi-Fi):** Zero-driver, zero-Wi-Fi standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Windows, Linux, macOS, Steam, and Android TV — with **instant auto-reconnect on app launch** and automatic Bluetooth identity cleanup when you exit or swipe the app away.
 2. **Windows Bluetooth DirectInput -> Xbox 360 XInput Bridge + YouTube/Desktop Nav (`DroidPad-XInput-Bridge-win64.exe`):** Run the lightweight Windows bridge with **zero Wi-Fi setup** to automatically turn your connected Bluetooth HID controller into a native **Xbox 360 (XInput)** gamepad for every PC game (FIFA, GTA, Game Pass), and press **`Select + Start`** together anytime to toggle **YouTube / Browser / Desktop keyboard navigation** (Arrows, Play/Pause `Space`, Fullscreen `F`, Back `Esc`, Enter).
 3. **Same-Wi-Fi Xbox 360 XInput Bridge (`WIFI_XINPUT`):** Ultra-low-latency UDP option over local Wi-Fi (`20-byte DP` input packets + `6-byte DR` bidirectional dual-motor rumble).
 
-> **Keywords:** `Android Bluetooth HID Gamepad` · `Bluetooth DirectInput to XInput Bridge` · `Virtual Xbox 360 Controller Android` · `Non-Root BluetoothHidDevice Gamepad` · `Gyro Aim Phone Controller`
+> **Keywords:** `Android Bluetooth HID Gamepad` · `AMOLED Pure Black Gamepad` · `Bluetooth DirectInput to XInput Bridge` · `Virtual Xbox 360 Controller Android` · `Non-Root BluetoothHidDevice Gamepad` · `Gyro Aim Phone Controller`
 
 ---
 
-## Downloads (v2.7.0)
+## Downloads (v2.7.1)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.7.0-release.apk`](release/DroidPad-HID-v2.7.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Bluetooth-first auto-reconnect on launch + Same-Wi-Fi XInput Bridge. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.7.1-release.apk`](release/DroidPad-HID-v2.7.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Pure-black `#000000` AMOLED controller canvas, bigger ergonomic buttons, real touch haptics, accidental-exit protection & BT identity restore on exit. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` YouTube/Desktop Navigation. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.7.0 (Bluetooth-First Auto-Reconnect & Universal BT -> XInput + YouTube Bridge)
+## What's New in v2.7.1 (AMOLED Pure Black UI, Bigger Buttons, Haptics, Safe Exit & BT Restore)
 
-- **Bluetooth-First Launch Auto-Reconnect (`MainActivity` + `HidGamepadService`):** Launching the app now automatically queues and connects to your last bonded Bluetooth host (`autoConnectIfNeeded`) instead of leaving the controller launch button gated while idle, and closing the gamepad screen no longer wipes `pendingAutoBtAddress`. Manual disconnects still respect `suppressAutoReconnect`.
-- **Zero-Wi-Fi Bluetooth HID -> Xbox 360 XInput Bridge (`pc-receiver/bt_xinput_bridge.py`):** Running `DroidPad-XInput-Bridge-win64.exe` now polls DroidPad's Bluetooth HID DirectInput device via Windows `winmm.dll` (filtering out virtual `VID_045E&PID_028E` ViGEm devices to guarantee zero feedback loops) and mirrors every stick, trigger, D-Pad, and button straight to **Xbox 360 XInput** over pure Bluetooth.
-- **`Select + Start` YouTube & Desktop Navigation (`pc-receiver/desktop_nav.py`):** Press **Select + Start** (`Back + Start`) together anytime while connected to toggle Desktop/YouTube mode cleanly (`D-Pad / Left Stick` = Arrow Keys, `A` = `Space` Play/Pause, `B` = `Esc`, `X` = `F` Fullscreen, `Y` = `Enter`, `Guide` = `M` Mute) — automatically neutralizing virtual Xbox 360 sticks while navigating.
+- **AMOLED Pure Black Controller Canvas (`GamepadCanvasView` + `GamepadActivity`):** Empty canvas background and non-usable interiors across HUD pills, unpressed buttons, stick wells, D-pad disc, and trigger tracks are now true `#000000` black for AMOLED battery savings and high contrast.
+- **Bigger Ergonomic Buttons & Balanced Arrangement (`ControllerLayoutScale` + `GamepadCanvasView`):** Enlarged face (`A/B/X/Y`), shoulder/bumper (`L1/R1`/`L2/R2`), thumb (`L3/R3`), and system pill targets with centered inward reach and zero overlap across screen sizes.
+- **Instant Live HUD State Sync (`HidStateMachine.reconcileSnapshotState` + `HidGamepadService`):** Eliminates stale `"Registering HID Profile"` in the top gameplay HUD whenever the HID app is registered or an active OS Bluetooth connection is already running.
+- **Upgraded Tactile Haptic Feedback (`GamepadActivity` + `GamepadCanvasView`):** Crisp `EFFECT_CLICK` / `VibrationAttributes.USAGE_TOUCH` feedback on button taps, button slides, D-pad direction steps, trigger half-pull actuation, stick grips, and HUD taps.
+- **Accidental-Exit Guard & Automatic BT Identity Restore (`GamepadActivity` + `HidGamepadService`):** Tapping `✕` now shows a **Leave Gamepad?** confirmation dialog (**Keep Playing** / **Back to Setup** / **Exit & Restore BT**). Exiting or swiping DroidPad from Recents (`onTaskRemoved`) unregisters HID, restores your phone's original Bluetooth name, and turns off Bluetooth on supported Android versions (9–12; restores name + disconnects cleanly on Android 13+).
 
-## Earlier Highlights (`v2.6.1` – `v2.5.0`)
+## Earlier Highlights (`v2.7.0` – `v2.5.0`)
 
 - **3-Step Setup Checklist & Strictly Gated Gamepad Launch (`LaunchFlowDecider.canOpenController` + `MainActivity`):** The gamepad canvas button (`btnLaunchGamepad`) now remains locked with actionable step labels until **Step 1 (Permissions & Radio)**, **Step 2 (HID Registered / Controller Identity Verified)**, and **Step 3 (Live Connected Host)** all turn green.
 - **No More `"Registering HID profile…"` Hang (`HidGamepadService`):** Added automatic `3000 ms` proxy acquisition & `2500 ms` registration timeouts with dual-mode `outQos` negotiation (alternating `64 B` L2CAP bucket settings and `null` QoS across retries), automatic adoption of OS-connected `BluetoothHidDevice` hosts, and a one-tap **Retry HID** button inside the checklist.
