@@ -981,14 +981,13 @@ class HidGamepadService : Service() {
     }
 
     fun setControllerUiVisible(visible: Boolean) {
-        if (!visible) {
-            synchronized(stateLock) {
-                pendingAutoBtAddress = null
-            }
-        }
         if (controllerUiVisible == visible) return
         controllerUiVisible = visible
         updateNotification()
+    }
+
+    fun clearSuppressAutoReconnect() {
+        suppressAutoReconnect = false
     }
 
     fun hasActiveTransportConnection(): Boolean = synchronized(stateLock) {

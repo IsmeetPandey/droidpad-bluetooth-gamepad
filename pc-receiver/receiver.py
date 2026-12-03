@@ -10,6 +10,8 @@ import threading
 import time
 from typing import Callable, Optional, Protocol, Tuple
 
+from bt_xinput_bridge import WinmmBluetoothBridge, WinmmDeviceCaps
+from desktop_nav import DesktopNavigator
 from protocol import (
     DEFAULT_DATA_PORT,
     DISCOVER_PROBE,
@@ -193,7 +195,7 @@ class ViGEmXInputBackend:
 
 
 class DroidPadReceiver:
-    """Receives DroidPad UDP input datagrams, drives an XInput backend, and returns rumble/acks."""
+    """Receives DroidPad UDP input datagrams and optional Bluetooth HID frames, drives XInput + Desktop Nav."""
 
     def __init__(
         self,
@@ -204,6 +206,8 @@ class DroidPadReceiver:
         timeout_sec: float = 3.0,
         send_udp: Optional[Callable[[bytes, Address], None]] = None,
         bind_host: str = "0.0.0.0",
+        desktop_nav: Optional[DesktopNavigator] = None,
+        enable_bt_bridge: bool = False,
     ) -> None:
         self.backend = backend
         self.pc_name = pc_name or socket.gethostname() or "DroidPad-PC"
@@ -211,8 +215,12 @@ class DroidPadReceiver:
         self.discovery_port = discovery_port
         self.timeout_sec = timeout_sec
         self.bind_host = bind_host
+        self.enable_bt_bridge = enable_bt_bridge
 
         self._lock = threading.Lock()
+        self._backend_lock = threading.Lock()
+        self.desktop_nav = desktop_nav or DesktopNavigator(on_mode_changed=self._on_desktop_nav_mode_changed)
+        self._bt_bridge: Optional[WinmmBluetoothBridge] = None
         self._client_addr: Optional[Address] = None
         self._last_seq: Optional[int] = None
         self._last_seen: float = 0.0
@@ -252,6 +260,41 @@ class DroidPadReceiver:
             self._ack_seq = (self._ack_seq + 1) & 0xFFFF
             payload = encode_rumble_packet(self._large_motor, self._small_motor, self._ack_seq)
         self._emit_udp(payload, addr)
+
+    @staticmethod
+    def _on_desktop_nav_mode_changed(enabled: bool) -> None:
+        mode = (
+            "YouTube / Desktop Navigation (Arrows, Space=Play/Pause, F=Fullscreen, Esc=Back, Enter=Select)"
+            if enabled
+            else "Xbox 360 Gamepad Mode"
+        )
+        print(f"[DroidPad Bridge] Mode switched -> {mode}")
+
+    @staticmethod
+    def _on_bt_connected(caps: WinmmDeviceCaps) -> None:
+        print(
+            f"[DroidPad BT Bridge] Attached Bluetooth HID device #{caps.joy_id}: "
+            f"'{caps.name}' (VID=0x{caps.mid:04X}, PID=0x{caps.pid:04X}) -> Xbox 360 XInput"
+        )
+
+    def _dispatch_input_packet(self, pkt: InputPacket) -> None:
+        # Caller holds self._backend_lock
+        if self.desktop_nav.process_packet(pkt):
+            self.backend.reset()
+        else:
+            self.backend.apply_input(pkt)
+
+    def apply_external_packet(self, pkt: InputPacket) -> None:
+        """Apply an input packet sourced from the local Bluetooth DirectInput bridge."""
+        with self._backend_lock:
+            self._dispatch_input_packet(pkt)
+
+    def on_external_disconnect(self) -> None:
+        """Reset output state when the bridged Bluetooth DirectInput controller disconnects."""
+        with self._backend_lock:
+            self.desktop_nav.release_all()
+            self.backend.reset()
+        print("[DroidPad BT Bridge] Bluetooth controller disconnected -> Xbox 360 reset to neutral.")
 
     @staticmethod
     def _is_newer_seq(seq: int, last_seq: Optional[int]) -> bool:
@@ -299,9 +342,12 @@ class DroidPadReceiver:
                 ack_payload = encode_rumble_packet(self._large_motor, self._small_motor, self._ack_seq)
 
         if should_reset:
-            self.backend.reset()
+            with self._backend_lock:
+                self.desktop_nav.release_all()
+                self.backend.reset()
         elif should_apply:
-            self.backend.apply_input(pkt)
+            with self._backend_lock:
+                self._dispatch_input_packet(pkt)
 
         if send_ack:
             self._emit_udp(ack_payload, addr)
@@ -317,7 +363,9 @@ class DroidPadReceiver:
                 self._small_motor = 0
                 should_reset = True
         if should_reset:
-            self.backend.reset()
+            with self._backend_lock:
+                self.desktop_nav.release_all()
+                self.backend.reset()
 
     def serve_forever(self) -> None:
         try:
@@ -344,9 +392,20 @@ class DroidPadReceiver:
             disc_thread = threading.Thread(target=self._discovery_loop, daemon=True)
             disc_thread.start()
 
+            if self.enable_bt_bridge:
+                self._bt_bridge = WinmmBluetoothBridge(
+                    on_packet=self.apply_external_packet,
+                    on_disconnect=self.on_external_disconnect,
+                    on_connected=self._on_bt_connected,
+                )
+                self._bt_bridge.start()
+
             ips_label = ", ".join(local_ips) if local_ips else "unknown"
             print(f"[DroidPad XInput Bridge] Ready as '{self.pc_name}' on UDP :{self.data_port} (discovery :{self.discovery_port})")
             print(f"[DroidPad XInput Bridge] Local PC LAN IPv4: {ips_label}")
+            if self.enable_bt_bridge:
+                print("[DroidPad BT Bridge] Watching Bluetooth HID gamepads -> auto Xbox 360 XInput (zero Wi-Fi needed)")
+            print("[DroidPad Bridge] Tip: Press Select + Start together anytime to toggle YouTube / Desktop Navigation Mode")
             while self._running:
                 try:
                     data, addr = self._data_sock.recvfrom(256)
@@ -385,6 +444,9 @@ class DroidPadReceiver:
     def stop(self) -> None:
         self._running = False
         self._ready_event.clear()
+        if self._bt_bridge is not None:
+            self._bt_bridge.stop()
+            self._bt_bridge = None
         for sock in (self._data_sock, self._disc_sock):
             if sock is not None:
                 try:
@@ -393,24 +455,34 @@ class DroidPadReceiver:
                     pass
         self._data_sock = None
         self._disc_sock = None
-        self.backend.close()
+        with self._backend_lock:
+            self.desktop_nav.release_all()
+            self.backend.close()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="DroidPad v2.0 Same-Wi-Fi Xbox 360 XInput Bridge")
+    parser = argparse.ArgumentParser(description="DroidPad Universal Bluetooth + Same-Wi-Fi Xbox 360 XInput Bridge")
     parser.add_argument("--port", type=int, default=DEFAULT_DATA_PORT, help="UDP data port (default 41892)")
     parser.add_argument("--discovery-port", type=int, default=DISCOVERY_PORT, help="UDP discovery port (default 41891)")
     parser.add_argument("--name", type=str, default=None, help="PC display name advertised on LAN")
     parser.add_argument("--timeout", type=float, default=3.0, help="Disconnect idle timeout in seconds")
+    parser.add_argument("--desktop-nav", action="store_true", help="Start with YouTube / Desktop keyboard mode enabled")
+    parser.add_argument("--no-bt-bridge", action="store_true", help="Disable automatic Bluetooth DirectInput -> XInput bridge")
     args = parser.parse_args(argv)
 
     backend = ViGEmXInputBackend()
+    nav = DesktopNavigator(
+        initially_enabled=args.desktop_nav,
+        on_mode_changed=DroidPadReceiver._on_desktop_nav_mode_changed,
+    )
     receiver = DroidPadReceiver(
         backend=backend,
         pc_name=args.name,
         data_port=args.port,
         discovery_port=args.discovery_port,
         timeout_sec=args.timeout,
+        desktop_nav=nav,
+        enable_bt_bridge=not args.no_bt_bridge,
     )
     try:
         receiver.serve_forever()

@@ -147,6 +147,7 @@ class MainActivity : Activity() {
     private var isGuideExpanded = false
     private var notificationPromptDismissed = false
 
+    private var allowInitialBtAutoReconnect = true
     private var lastRenderedWifiSignature: String? = null
     private var lastRenderedBtSignature: String? = null
     private var lastSnapshot: HidServiceSnapshot? = null
@@ -169,6 +170,16 @@ class MainActivity : Activity() {
                     registerSnapshotListenerIfNeeded()
                 }
                 svc.refreshEnvironmentAndRegister()
+                if (allowInitialBtAutoReconnect) {
+                    svc.clearSuppressAutoReconnect()
+                    allowInitialBtAutoReconnect = false
+                }
+                svc.autoConnectIfNeeded(
+                    lastBtAddress = prefs.lastBtAddress,
+                    lastWifiIp = prefs.lastWifiIp,
+                    lastWifiPort = prefs.lastWifiPort,
+                    lastWifiName = prefs.lastWifiName
+                )
                 if (isActivityResumed && prefs.transportMode == TransportMode.WIFI_XINPUT) {
                     svc.startWifiDiscovery()
                 }
@@ -188,6 +199,9 @@ class MainActivity : Activity() {
         prefs = PrefsStore(this)
 
         val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
+        if (openSettings) {
+            allowInitialBtAutoReconnect = false
+        }
         if (shouldAutoLaunchToController(openSettings)) {
             startActivity(
                 Intent(this, GamepadActivity::class.java)
@@ -260,6 +274,12 @@ class MainActivity : Activity() {
             svc.setRumbleEnabled(prefs.rumbleEnabled)
             svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
             svc.refreshEnvironmentAndRegister()
+            svc.autoConnectIfNeeded(
+                lastBtAddress = prefs.lastBtAddress,
+                lastWifiIp = prefs.lastWifiIp,
+                lastWifiPort = prefs.lastWifiPort,
+                lastWifiName = prefs.lastWifiName
+            )
             if (prefs.transportMode == TransportMode.WIFI_XINPUT) {
                 svc.startWifiDiscovery()
             }

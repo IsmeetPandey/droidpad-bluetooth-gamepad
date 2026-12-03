@@ -1,11 +1,13 @@
 @echo off
 setlocal EnableExtensions
-title DroidPad v2.0 Same-Wi-Fi XInput Bridge
+title DroidPad v2.7.0 Universal Bluetooth + Wi-Fi XInput Bridge
 cd /d "%~dp0"
 
-echo ==================================================
-echo   DroidPad Same-Wi-Fi Xbox 360 XInput Bridge
-echo ==================================================
+echo ==============================================================
+echo   DroidPad Universal Bluetooth + Wi-Fi Xbox 360 XInput Bridge
+echo   - Bluetooth HID -> Xbox 360 XInput (zero Wi-Fi required)
+echo   - Select + Start -> Toggle YouTube / Desktop Navigation
+echo ==============================================================
 echo.
 
 :: Check ViGEmBus driver registration
