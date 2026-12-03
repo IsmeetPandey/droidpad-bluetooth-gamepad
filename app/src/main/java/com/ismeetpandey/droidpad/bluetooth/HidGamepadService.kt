@@ -127,6 +127,9 @@ class HidGamepadService : Service() {
     private var isReceiverRegistered = false
 
     @Volatile
+    private var mainUiVisible = false
+
+    @Volatile
     private var controllerUiVisible = false
 
     @Volatile
@@ -649,11 +652,15 @@ class HidGamepadService : Service() {
             }
             stopWifiDiscovery()
             disconnectWifiHost()
-            if (!hasBoundClients) {
+            if (!hasBoundClients || !isAnyActivityVisible()) {
                 runOnBtExecutor {
                     disconnectCurrentDeviceOnBtExecutor()
                     mainHandler.post {
-                        if (!isDestroyed && !hasBoundClients && !hasActiveTransportConnection()) {
+                        if (!isDestroyed &&
+                            (!hasBoundClients || !isAnyActivityVisible()) &&
+                            !hasActiveTransportConnection() &&
+                            !isDiscoveryActive()
+                        ) {
                             stopForegroundAndSelf()
                         }
                     }
@@ -690,9 +697,13 @@ class HidGamepadService : Service() {
         if (::rumbleController.isInitialized) {
             rumbleController.stop()
         }
-        if (hasBluetoothConnectPermission()) {
-            disconnectCurrentDeviceOnBtExecutor()
+        if (hasBluetoothConnectPermission() && !btExecutor.isShutdown) {
+            runCatching {
+                btExecutor.submit { disconnectCurrentDeviceOnBtExecutor() }
+                    .get(150L, TimeUnit.MILLISECONDS)
+            }
         }
+        btExecutor.shutdownNow()
         stopForegroundAndSelf()
         super.onTaskRemoved(rootIntent)
     }
@@ -774,7 +785,20 @@ class HidGamepadService : Service() {
         )
     }
 
+    private fun isAnyActivityVisible(): Boolean = mainUiVisible || controllerUiVisible
+
+    fun setMainUiVisible(visible: Boolean) {
+        if (mainUiVisible == visible) return
+        mainUiVisible = visible
+        updateNotification()
+    }
+
     fun setControllerUiVisible(visible: Boolean) {
+        if (!visible) {
+            synchronized(stateLock) {
+                pendingAutoBtAddress = null
+            }
+        }
         if (controllerUiVisible == visible) return
         controllerUiVisible = visible
         updateNotification()
@@ -788,9 +812,16 @@ class HidGamepadService : Service() {
         btActive || wifiActive
     }
 
+    private fun isDiscoveryActive(): Boolean = synchronized(stateLock) {
+        wifiStateMachine.state == WifiConnectionState.DISCOVERING
+    }
+
     fun stopForegroundNotificationIfIdle() {
         if (isDestroyed) return
-        if (!hasActiveTransportConnection()) {
+        synchronized(stateLock) {
+            pendingAutoBtAddress = null
+        }
+        if (!isAnyActivityVisible() && !hasActiveTransportConnection() && !isDiscoveryActive()) {
             stopForegroundAndSelf()
         }
     }

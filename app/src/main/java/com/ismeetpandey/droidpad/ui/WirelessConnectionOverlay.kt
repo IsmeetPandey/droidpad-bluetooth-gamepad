@@ -1,6 +1,7 @@
 package com.ismeetpandey.droidpad.ui
 
 import android.content.Context
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -319,12 +320,13 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 text = host.pcName
                 setTextColor(ContextCompat.getColor(context, R.color.text_primary))
                 textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
             })
             info.addView(TextView(context).apply {
                 text = "${host.hostIp}:${host.udpPort}"
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 textSize = 11f
-                typeface = android.graphics.Typeface.MONOSPACE
+                typeface = Typeface.MONOSPACE
             })
             val btn = Button(context).apply {
                 text = if (isConnected) "Disconnect" else "Connect"
@@ -411,12 +413,13 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 text = device.name
                 setTextColor(ContextCompat.getColor(context, R.color.text_primary))
                 textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
             })
             info.addView(TextView(context).apply {
                 text = device.address
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 textSize = 11f
-                typeface = android.graphics.Typeface.MONOSPACE
+                typeface = Typeface.MONOSPACE
             })
             val btn = Button(context).apply {
                 text = if (device.isConnected) "Disconnect" else "Connect"

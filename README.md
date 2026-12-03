@@ -1,4 +1,4 @@
-# DroidPad v2.0 — Dual Wireless Android Gamepad & XInput Bridge
+# DroidPad v2.1 — Dual Wireless Android Gamepad & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -14,20 +14,23 @@
 
 ---
 
-## Downloads (v2.0.0)
+## Downloads (v2.1.0)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.0.0-release.apk`](release/DroidPad-HID-v2.0.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.1.0-release.apk`](release/DroidPad-HID-v2.1.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Supports both Bluetooth Classic HID and Same-Wi-Fi XInput Bridge. |
 | **Windows XInput Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Optional for Bluetooth HID; required only for **Same-Wi-Fi Xbox 360 XInput + Rumble**. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.0 Pro Controls
+## What's New in v2.1.0 & v2.0 Pro Controls
+
+- **Obsidian Hardware Console UI (Taste UI) & Ergonomic Tuning:** High-contrast obsidian console interface across Settings (`MainActivity`) and the in-canvas **Wireless Connection Overlay**, featuring live telemetry pulse, **Invert Gyro Y**, **Keep Screen On**, **Lock Landscape Orientation**, and one-tap **Test Rumble / Haptics**.
+- **Hardened Minimize, Task-Removal & Multi-Touch Reliability:** Scoped `WifiLock` (`WIFI_MODE_FULL_LOW_LATENCY`) during active Wi-Fi XInput sessions, bounded `onTaskRemoved` transport/executor cleanup, exclusive transport switching (tearing down the outgoing transport before activating the incoming one), clean notification dismissal when disconnecting or minimizing idle, and full multi-touch pointer recomputation across sticks, triggers, and face buttons.
 
 - **Dual Wireless Transports (`TransportMode`):** Switch seamlessly between **Bluetooth Classic HID** (`BLUETOOTH_HID`) and **Same-Wi-Fi XInput Bridge** (`WIFI_XINPUT`) from Settings or the in-canvas **Wireless Connection Overlay**.
 - **Instant-Launch UX:** Opens directly into the full-screen landscape controller (`GamepadActivity`) once permissions are granted (toggleable via **Instant-Launch** in Settings). Tap the top **Wireless HUD Pill** anytime to connect/switch hosts or adjust layouts without leaving the session.

@@ -113,6 +113,7 @@ class MainActivity : Activity() {
     private var isBound = false
     private var isActivityStarted = false
     private var isActivityResumed = false
+    private var isLaunchingGamepad = false
     private var isSnapshotListenerRegistered = false
     private var isSyncingUi = false
     private var isManualWifiExpanded = false
@@ -135,6 +136,7 @@ class MainActivity : Activity() {
                 svc.setTransportMode(prefs.transportMode)
                 svc.setProfile(prefs.profile)
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
+                svc.setMainUiVisible(isActivityStarted)
                 if (isActivityStarted) {
                     registerSnapshotListenerIfNeeded()
                 }
@@ -184,12 +186,14 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        hidService?.setMainUiVisible(true)
         registerSnapshotListenerIfNeeded()
     }
 
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
+        isLaunchingGamepad = false
         if (!::tvStatusTitle.isInitialized) return
         syncUiFromPrefs()
         updatePermissionCardVisibility()
@@ -213,13 +217,17 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         isActivityStarted = false
+        hidService?.setMainUiVisible(false)
         unregisterSnapshotListener()
         hidService?.stopWifiDiscovery()
+        if (!isChangingConfigurations && !isLaunchingGamepad) {
+            hidService?.stopForegroundNotificationIfIdle()
+        }
         super.onStop()
     }
 
     override fun onDestroy() {
-        if (isFinishing && isTaskRoot) {
+        if (isFinishing && isTaskRoot && !isLaunchingGamepad) {
             hidService?.stopForegroundNotificationIfIdle()
         }
         unregisterSnapshotListener()
@@ -242,6 +250,7 @@ class MainActivity : Activity() {
             hidService?.refreshEnvironmentAndRegister()
             val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
             if (!openSettings && prefs.instantLaunchEnabled && canStartActiveTransport()) {
+                isLaunchingGamepad = true
                 startActivity(
                     Intent(this, GamepadActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -501,7 +510,7 @@ class MainActivity : Activity() {
                 etMainWifiPort.setText(prefs.lastWifiPort.toString())
             }
 
-            val snap = lastSnapshot ?: hidService?.getSnapshot()
+            val snap = hidService?.getSnapshot() ?: lastSnapshot
             if (snap != null) {
                 renderSnapshot(snap)
             } else {
@@ -526,7 +535,9 @@ class MainActivity : Activity() {
     }
 
     private fun launchGamepad() {
+        isLaunchingGamepad = true
         val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
+        intent.removeExtra(EXTRA_OPEN_SETTINGS)
         startActivity(
             Intent(this, GamepadActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)

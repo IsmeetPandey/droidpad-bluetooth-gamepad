@@ -217,12 +217,14 @@ class GamepadActivity : Activity(), SensorEventListener {
             svc.setProfile(prefs.profile)
             svc.setRumbleEnabled(prefs.rumbleEnabled)
             svc.refreshEnvironmentAndRegister()
-            svc.autoConnectIfNeeded(
-                lastBtAddress = prefs.lastBtAddress,
-                lastWifiIp = prefs.lastWifiIp,
-                lastWifiPort = prefs.lastWifiPort,
-                lastWifiName = prefs.lastWifiName
-            )
+            if (connectionOverlay.visibility != View.VISIBLE) {
+                svc.autoConnectIfNeeded(
+                    lastBtAddress = prefs.lastBtAddress,
+                    lastWifiIp = prefs.lastWifiIp,
+                    lastWifiPort = prefs.lastWifiPort,
+                    lastWifiName = prefs.lastWifiName
+                )
+            }
         }
 
         startHidForegroundServiceIfPermitted()
@@ -262,7 +264,7 @@ class GamepadActivity : Activity(), SensorEventListener {
         unregisterGyroSensor()
         hidService?.sendEmptyReport()
         hidService?.setControllerUiVisible(false)
-        if (isFinishing) {
+        if (isFinishing && !isOpeningSettings && !isChangingConfigurations) {
             hidService?.stopForegroundNotificationIfIdle()
         }
         unregisterSnapshotListener()
