@@ -39,6 +39,17 @@ object InputMath {
         return signed.toByte()
     }
 
+    /**
+     * Maps a normalized axis value in `-1f..1f` to an unsigned centered HID byte (`0..254`, rest = `127`)
+     * so Windows `HidP_GetUsageValue` / `HidP_GetScaledUsageValue` and Chromium never hit signed wraparound.
+     */
+    fun floatAxisToCenteredByte(value: Float): Byte {
+        if (!value.isFinite()) return HidDescriptors.AXIS_NEUTRAL_BYTE
+        val clamped = value.coerceIn(-1f, 1f)
+        val raw = 127 + (clamped * 127f).roundToInt()
+        return raw.coerceIn(0, 254).toByte()
+    }
+
     /** Maps a normalized trigger value in `0f..1f` to an unsigned HID byte (`0..255`). */
     fun floatTriggerToUnsignedByte(value: Float): Byte {
         if (!value.isFinite()) return 0

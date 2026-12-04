@@ -48,6 +48,7 @@ data class HidServiceSnapshot(
     val activeBtAdapterName: String? = null,
     val btNameSpoofed: Boolean = false,
     val btIdentityHealth: BtIdentityHealth = BtIdentityHealth.DISABLED,
+    val wasBtAlreadyOnAtLaunch: Boolean = false,
     val diagnosticsReport: String = ""
 ) {
     val activeWifiHost: DiscoveredHost?

@@ -7,8 +7,8 @@ import org.junit.Test
 class HidReportEncoderTest {
 
     @Test
-    fun emptyReport_hasNeutralHatAndZeroedButtonsAxesAndTriggers() {
-        val expected = byteArrayOf(0, 0, 8, 0, 0, 0, 0, 0, 0)
+    fun emptyReport_hasNeutralHatAndCentered127AxesWithZeroPadding() {
+        val expected = byteArrayOf(0, 0, 8, 127, 127, 127, 127, 127, 0)
         assertArrayEquals(expected, HidReportEncoder.emptyReport())
         assertArrayEquals(expected, HidReportEncoder.encode(GamepadState()))
     }
@@ -37,7 +37,7 @@ class HidReportEncoderTest {
     }
 
     @Test
-    fun encode_packsSignedAxesAndMirrorsRightYToChromiumRxWithZeroRestPadding() {
+    fun encode_packsUnsignedCentered0To254AxesAndMirrorsRightYToChromiumRx() {
         val state = GamepadState(
             leftX = -1f,
             leftY = 1f,
@@ -48,22 +48,23 @@ class HidReportEncoderTest {
         )
         val report = HidReportEncoder.encode(state, deadzone = 0f)
 
-        assertEquals((-127).toByte(), report[3])
-        assertEquals(127.toByte(), report[4])
-        assertEquals(64.toByte(), report[5])
-        assertEquals((-64).toByte(), report[6]) // Rz (DirectInput / winmm Right Stick Y)
-        assertEquals((-64).toByte(), report[7]) // Rx (Chromium RawInput axes[3] Right Stick Y)
-        assertEquals(0.toByte(), report[8])     // Const zero padding
+        assertEquals(0, report[3].toInt() and 0xFF)   // -1f -> 0
+        assertEquals(254, report[4].toInt() and 0xFF) // +1f -> 254
+        assertEquals(191, report[5].toInt() and 0xFF) // +0.5f -> 191 (127 + round(63.5))
+        assertEquals(64, report[6].toInt() and 0xFF)  // -0.5f -> 64 (127 - 63) Rz
+        assertEquals(64, report[7].toInt() and 0xFF)  // -0.5f -> 64 Rx mirror for Chromium axes[3]
+        assertEquals(0, report[8].toInt() and 0xFF)   // Const zero padding
     }
 
     @Test
     fun encode_appliesDeadzoneToBothSticks() {
         val state = GamepadState(leftX = 0.1f, leftY = -0.1f, rightX = 0.1f, rightY = 0.1f)
         val report = HidReportEncoder.encode(state, deadzone = 0.2f)
-        assertEquals(0.toByte(), report[3])
-        assertEquals(0.toByte(), report[4])
-        assertEquals(0.toByte(), report[5])
-        assertEquals(0.toByte(), report[6])
+        assertEquals(127.toByte(), report[3])
+        assertEquals(127.toByte(), report[4])
+        assertEquals(127.toByte(), report[5])
+        assertEquals(127.toByte(), report[6])
+        assertEquals(127.toByte(), report[7])
     }
 
     @Test

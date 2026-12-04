@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -222,7 +224,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         color = 0xFF94A3B8.toInt()
         textAlign = Paint.Align.CENTER
     }
-    private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEB0A0F1A.toInt() }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF1F5F9.toInt()
         textAlign = Paint.Align.LEFT
@@ -234,6 +236,28 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dpadActivePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stickHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val thumbcapPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val thumbcapActivePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stickWellPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hardwareRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+    }
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF334155.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pedalFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cachedShaderOuterR = -1f
+    private var cachedShaderKnobR = -1f
+    private var cachedShaderAccent = 0
+    private var stickHaloShader: Shader? = null
+    private var stickWellShader: Shader? = null
+    private var knobIdleShader: Shader? = null
+    private var knobActiveShader: Shader? = null
     private val wheelSpokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF334155.toInt()
         style = Paint.Style.STROKE
@@ -845,19 +869,115 @@ class GamepadCanvasView @JvmOverloads constructor(
         ringPaint.strokeWidth = 4f
     }
 
+    private fun ensureStickShaders() {
+        val accent = profile.accentColorHex
+        if (stickHaloShader != null &&
+            cachedShaderOuterR == stickOuterRadius &&
+            cachedShaderKnobR == stickKnobRadius &&
+            cachedShaderAccent == accent
+        ) {
+            return
+        }
+        val outerR = stickOuterRadius.coerceAtLeast(1f)
+        val knobR = stickKnobRadius.coerceAtLeast(1f)
+        cachedShaderOuterR = stickOuterRadius
+        cachedShaderKnobR = stickKnobRadius
+        cachedShaderAccent = accent
+
+        val haloStrong = (accent and 0x00FFFFFF) or 0x55000000
+        val haloMid = (accent and 0x00FFFFFF) or 0x1A000000
+        stickHaloShader = RadialGradient(
+            0f,
+            0f,
+            outerR,
+            intArrayOf(haloStrong, haloMid, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        stickWellShader = RadialGradient(
+            0f,
+            0f,
+            outerR,
+            intArrayOf(0xFF060911.toInt(), 0xFF0A0F1A.toInt(), 0xFF0E1624.toInt()),
+            floatArrayOf(0f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        knobIdleShader = RadialGradient(
+            -knobR * 0.22f,
+            -knobR * 0.28f,
+            knobR * 1.15f,
+            intArrayOf(0xFF232E40.toInt(), 0xFF131A26.toInt(), 0xFF080C12.toInt()),
+            floatArrayOf(0f, 0.58f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        val activeCenter = mixColor(accent, 0xFFFFFFFF.toInt(), 0.22f)
+        val activeEdge = mixColor(accent, 0xFF05070B.toInt(), 0.55f)
+        knobActiveShader = RadialGradient(
+            -knobR * 0.22f,
+            -knobR * 0.28f,
+            knobR * 1.15f,
+            intArrayOf(activeCenter, accent, activeEdge),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    private fun mixColor(a: Int, b: Int, ratioB: Float): Int {
+        val t = ratioB.coerceIn(0f, 1f)
+        val r = ((Color.red(a) * (1f - t)) + (Color.red(b) * t)).roundToInt()
+        val g = ((Color.green(a) * (1f - t)) + (Color.green(b) * t)).roundToInt()
+        val bl = ((Color.blue(a) * (1f - t)) + (Color.blue(b) * t)).roundToInt()
+        return Color.rgb(r, g, bl)
+    }
+
     private fun drawStick(canvas: Canvas, cx: Float, cy: Float, normX: Float, normY: Float) {
-        fillSurfacePaint.color = Color.BLACK
-        canvas.drawCircle(cx, cy, stickOuterRadius, fillSurfacePaint)
-        ringPaint.color = 0xFF263244.toInt()
-        canvas.drawCircle(cx, cy, stickOuterRadius, ringPaint)
-        canvas.drawCircle(cx, cy, stickOuterRadius * deadzone, deadzonePaint)
+        ensureStickShaders()
+        val deflection = kotlin.math.hypot(normX.toDouble(), normY.toDouble()).toFloat().coerceIn(0f, 1f)
+
+        canvas.save()
+        canvas.translate(cx, cy)
+        stickWellPaint.shader = stickWellShader
+        canvas.drawCircle(0f, 0f, stickOuterRadius, stickWellPaint)
+        if (deflection > 0.02f) {
+            stickHaloPaint.shader = stickHaloShader
+            stickHaloPaint.alpha = (60 + (deflection * 195f)).roundToInt().coerceIn(0, 255)
+            canvas.drawCircle(0f, 0f, stickOuterRadius, stickHaloPaint)
+        }
+        // Cardinal gimbal ticks (N, E, S, W)
+        val tickInner = stickOuterRadius * 0.87f
+        val tickOuter = stickOuterRadius * 0.97f
+        canvas.drawLine(0f, -tickInner, 0f, -tickOuter, tickPaint)
+        canvas.drawLine(0f, tickInner, 0f, tickOuter, tickPaint)
+        canvas.drawLine(-tickInner, 0f, -tickOuter, 0f, tickPaint)
+        canvas.drawLine(tickInner, 0f, tickOuter, 0f, tickPaint)
+
+        hardwareRimPaint.color = if (deflection > 0.05f) {
+            mixColor(0xFF263244.toInt(), profile.accentColorHex, deflection * 0.65f)
+        } else {
+            0xFF222D3E.toInt()
+        }
+        canvas.drawCircle(0f, 0f, stickOuterRadius, hardwareRimPaint)
+        canvas.drawCircle(0f, 0f, stickOuterRadius * deadzone, deadzonePaint)
+        canvas.restore()
 
         val kx = cx + normX * (stickOuterRadius - stickKnobRadius * 0.55f)
         val ky = cy + normY * (stickOuterRadius - stickKnobRadius * 0.55f)
-        knobPaint.color = if (normX != 0f || normY != 0f) profile.accentColorHex else 0xFF0D1117.toInt()
-        canvas.drawCircle(kx, ky, stickKnobRadius, knobPaint)
-        ringPaint.color = profile.secondaryColorHex
-        canvas.drawCircle(kx, ky, stickKnobRadius, ringPaint)
+        val isActive = deflection > 0.01f
+        canvas.save()
+        canvas.translate(kx, ky)
+        if (isActive) {
+            thumbcapActivePaint.shader = knobActiveShader
+            canvas.drawCircle(0f, 0f, stickKnobRadius, thumbcapActivePaint)
+        } else {
+            thumbcapPaint.shader = knobIdleShader
+            canvas.drawCircle(0f, 0f, stickKnobRadius, thumbcapPaint)
+        }
+        ringPaint.color = if (isActive) profile.accentColorHex else profile.secondaryColorHex
+        canvas.drawCircle(0f, 0f, stickKnobRadius, ringPaint)
+        // Subtle concave inner dish ring
+        hardwareRimPaint.color = if (isActive) 0x55FFFFFF else 0xFF253246.toInt()
+        canvas.drawCircle(0f, 0f, stickKnobRadius * 0.60f, hardwareRimPaint)
+        canvas.restore()
     }
 
     private fun drawSteeringWheel(canvas: Canvas, steerX: Float) {
@@ -906,23 +1026,32 @@ class GamepadCanvasView @JvmOverloads constructor(
     }
 
     private fun drawDpad(canvas: Canvas) {
-        fillSurfacePaint.color = Color.BLACK
+        fillSurfacePaint.color = 0xFF070A10.toInt()
         canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius, fillSurfacePaint)
-        ringPaint.color = 0xFF263244.toInt()
+        ringPaint.color = 0xFF222D3E.toInt()
         canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius, ringPaint)
 
         val armW = dpadRadius * 0.34f
         val armL = dpadRadius * 0.78f
-        dpadActivePaint.color = 0xFF0E141E.toInt()
+        dpadActivePaint.color = 0xFF111827.toInt()
         canvas.drawRoundRect(dpadCenterX - armW, dpadCenterY - armL, dpadCenterX + armW, dpadCenterY + armL, 12f, 12f, dpadActivePaint)
         canvas.drawRoundRect(dpadCenterX - armL, dpadCenterY - armW, dpadCenterX + armL, dpadCenterY + armW, 12f, 12f, dpadActivePaint)
+        hardwareRimPaint.color = 0xFF253246.toInt()
+        canvas.drawCircle(dpadCenterX, dpadCenterY, dpadRadius * 0.16f, hardwareRimPaint)
 
         if (currentHat != HidDescriptors.HAT_NEUTRAL) {
+            dpadActivePaint.color = (profile.accentColorHex and 0x00FFFFFF) or 0x44000000
+            canvas.drawCircle(
+                dpadCenterX + dpadDx * dpadRadius * 0.48f,
+                dpadCenterY + dpadDy * dpadRadius * 0.48f,
+                dpadRadius * 0.32f,
+                dpadActivePaint
+            )
             dpadActivePaint.color = profile.accentColorHex
             canvas.drawCircle(
                 dpadCenterX + dpadDx * dpadRadius * 0.48f,
                 dpadCenterY + dpadDy * dpadRadius * 0.48f,
-                dpadRadius * 0.24f,
+                dpadRadius * 0.21f,
                 dpadActivePaint
             )
         }
@@ -938,7 +1067,7 @@ class GamepadCanvasView @JvmOverloads constructor(
     ) {
         if (rect.width() <= 0f || rect.height() <= 0f) return
 
-        fillSurfacePaint.color = Color.BLACK
+        fillSurfacePaint.color = 0xFF080C14.toInt()
         canvas.drawRoundRect(rect, 16f, 16f, fillSurfacePaint)
 
         val clamped = value.coerceIn(0f, 1f)
@@ -946,12 +1075,22 @@ class GamepadCanvasView @JvmOverloads constructor(
             val fillTop = rect.bottom - rect.height() * clamped
             canvas.save()
             canvas.clipRect(rect.left, fillTop, rect.right, rect.bottom)
-            fillSurfacePaint.color = accentColor
-            canvas.drawRoundRect(rect, 16f, 16f, fillSurfacePaint)
+            pedalFillPaint.color = accentColor
+            canvas.drawRoundRect(rect, 16f, 16f, pedalFillPaint)
+            pedalFillPaint.color = 0x33FFFFFF
+            canvas.drawRect(rect.left, fillTop, rect.right, (fillTop + 4f).coerceAtMost(rect.bottom), pedalFillPaint)
             canvas.restore()
         }
 
-        ringPaint.color = accentColor
+        if (isTallPedalMode) {
+            val notchY = rect.bottom - rect.height() * 0.52f
+            tickPaint.color = if (clamped >= 0.52f) 0xCCFFFFFF.toInt() else 0xFF334155.toInt()
+            canvas.drawLine(rect.left + 8f, notchY, rect.left + 18f, notchY, tickPaint)
+            canvas.drawLine(rect.right - 18f, notchY, rect.right - 8f, notchY, tickPaint)
+            tickPaint.color = 0xFF334155.toInt()
+        }
+
+        ringPaint.color = if (clamped > 0.02f) accentColor else 0xFF253246.toInt()
         canvas.drawRoundRect(rect, 16f, 16f, ringPaint)
 
         val pct = (clamped * 100f).roundToInt()
@@ -985,13 +1124,19 @@ class GamepadCanvasView @JvmOverloads constructor(
             val btn = buttons[i]
             val pressed = (activeMask and (1 shl btn.bit)) != 0
             val accent = btn.btnColor
-            fillSurfacePaint.color = if (pressed) accent else Color.BLACK
-            ringPaint.color = accent
+            fillSurfacePaint.color = if (pressed) accent else 0xFF0B1018.toInt()
+            ringPaint.color = if (pressed) mixColor(accent, 0xFFFFFFFF.toInt(), 0.35f) else accent
 
             if (btn.isRound) {
                 val r = btn.rect.width() * 0.5f
+                if (pressed) {
+                    dotPaint.color = (accent and 0x00FFFFFF) or 0x44000000
+                    canvas.drawCircle(btn.rect.centerX(), btn.rect.centerY(), r * 1.18f, dotPaint)
+                }
                 canvas.drawCircle(btn.rect.centerX(), btn.rect.centerY(), r, fillSurfacePaint)
                 canvas.drawCircle(btn.rect.centerX(), btn.rect.centerY(), r, ringPaint)
+                hardwareRimPaint.color = if (pressed) 0x55FFFFFF else 0x1AFFFFFF
+                canvas.drawCircle(btn.rect.centerX(), btn.rect.centerY(), r * 0.82f, hardwareRimPaint)
             } else {
                 canvas.drawRoundRect(btn.rect, 16f, 16f, fillSurfacePaint)
                 canvas.drawRoundRect(btn.rect, 16f, 16f, ringPaint)

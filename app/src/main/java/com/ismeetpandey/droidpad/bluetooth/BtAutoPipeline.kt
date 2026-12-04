@@ -97,22 +97,28 @@ object BtAutoPipeline {
      * - Another HID app / stale OS stack slot blocked registration ([HidConnectionState.ERROR]).
      * Verified returning sessions remain untouched with zero popup or restart friction.
      */
+    @JvmOverloads
     fun shouldPromptBtAlreadyOnConflict(
         transportMode: TransportMode,
         hasPermissions: Boolean,
         hidState: HidConnectionState,
         guideHealth: BtIdentityHealth,
         canAutoCycleSupported: Boolean,
-        alreadyPrompted: Boolean
+        alreadyPrompted: Boolean,
+        wasBtAlreadyOnAtLaunch: Boolean = false
     ): Boolean {
         if (transportMode != TransportMode.BLUETOOTH_HID || !hasPermissions || alreadyPrompted) {
             return false
         }
         if (hidState == HidConnectionState.BT_DISABLED ||
             hidState == HidConnectionState.UNSUPPORTED ||
-            hidState == HidConnectionState.PERMISSION_REQUIRED
+            hidState == HidConnectionState.PERMISSION_REQUIRED ||
+            hidState == HidConnectionState.CONNECTED
         ) {
             return false
+        }
+        if (wasBtAlreadyOnAtLaunch) {
+            return true
         }
         if (hidState == HidConnectionState.ERROR) {
             return true

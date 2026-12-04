@@ -64,6 +64,13 @@
     <string name="dialog_bt_conflict_hid_title">Bluetooth HID Slot Busy</string>
     <string name="dialog_bt_conflict_hid_msg">Bluetooth was already ON and another HID session blocked controller registration. Toggle Bluetooth OFF → ON once to clear the slot (no app restart needed).</string>
     <string name="dialog_bt_conflict_action">Toggle Bluetooth</string>
+    <string name="dialog_bt_already_on_title">Bluetooth Was Already ON</string>
+    <string name="dialog_bt_already_on_msg">Bluetooth was already ON before opening DroidPad, which can conflict with HID controller registration.\n\nTurn Bluetooth OFF, restart DroidPad, and turn Bluetooth ON again for a clean host connection.</string>
+    <string name="dialog_bt_already_on_action">Turn Off BT &amp; Restart</string>
+    <string name="dialog_bt_already_on_continue">Continue</string>
+    <string name="nav_connect">Connect</string>
+    <string name="nav_tune">Tune</string>
+    <string name="nav_identity">Identity</string>
     <string name="bt_spoof_tip">Tip: BT HID works in Steam Input, emulators &amp; joy.cpl. For FIFA, Game Pass &amp; all XInput PC games, use Same-Wi-Fi Xbox above. If Windows cached your old phone name, remove &amp; re-pair it.</string>
     <string name="btn_retry_hid">Retry HID</string>
     <string name="btn_launch_locked_perm">Step 1: Grant Permissions Above</string>

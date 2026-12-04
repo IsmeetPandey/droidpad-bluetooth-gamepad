@@ -7,16 +7,16 @@ import kotlin.math.hypot
  */
 object HidReportEncoder {
 
-    /** Returns a neutral 9-byte report with all buttons released, hat neutral (`8`), and axes zeroed. */
+    /** Returns a neutral 9-byte report with all buttons released, hat neutral (`8`), and centered `127` axes. */
     fun emptyReport(): ByteArray = byteArrayOf(
         0,
         0,
         HidDescriptors.HAT_NEUTRAL.toByte(),
-        0,
-        0,
-        0,
-        0,
-        0,
+        HidDescriptors.AXIS_NEUTRAL_BYTE,
+        HidDescriptors.AXIS_NEUTRAL_BYTE,
+        HidDescriptors.AXIS_NEUTRAL_BYTE,
+        HidDescriptors.AXIS_NEUTRAL_BYTE,
+        HidDescriptors.AXIS_NEUTRAL_BYTE,
         0
     )
 
@@ -53,20 +53,20 @@ object HidReportEncoder {
         offset: Int
     ) {
         if (!rawX.isFinite() || !rawY.isFinite()) {
-            dest[offset] = 0
-            dest[offset + 1] = 0
+            dest[offset] = HidDescriptors.AXIS_NEUTRAL_BYTE
+            dest[offset + 1] = HidDescriptors.AXIS_NEUTRAL_BYTE
             return
         }
         val dz = if (deadzone.isFinite()) deadzone.coerceIn(0f, 0.9f) else 0f
         if (dz <= 0f) {
-            dest[offset] = InputMath.floatAxisToSignedByte(rawX)
-            dest[offset + 1] = InputMath.floatAxisToSignedByte(rawY)
+            dest[offset] = InputMath.floatAxisToCenteredByte(rawX)
+            dest[offset + 1] = InputMath.floatAxisToCenteredByte(rawY)
             return
         }
         val mag = hypot(rawX.toDouble(), rawY.toDouble()).toFloat()
         if (!mag.isFinite() || mag <= dz || mag <= 1e-6f) {
-            dest[offset] = 0
-            dest[offset + 1] = 0
+            dest[offset] = HidDescriptors.AXIS_NEUTRAL_BYTE
+            dest[offset + 1] = HidDescriptors.AXIS_NEUTRAL_BYTE
             return
         }
         val clampedMag = mag.coerceAtMost(1f)
@@ -74,7 +74,7 @@ object HidReportEncoder {
         val scale = scaledMag / mag
         val nx = (rawX * scale).coerceIn(-1f, 1f)
         val ny = (rawY * scale).coerceIn(-1f, 1f)
-        dest[offset] = InputMath.floatAxisToSignedByte(if (nx.isFinite()) nx else 0f)
-        dest[offset + 1] = InputMath.floatAxisToSignedByte(if (ny.isFinite()) ny else 0f)
+        dest[offset] = InputMath.floatAxisToCenteredByte(if (nx.isFinite()) nx else 0f)
+        dest[offset + 1] = InputMath.floatAxisToCenteredByte(if (ny.isFinite()) ny else 0f)
     }
 }

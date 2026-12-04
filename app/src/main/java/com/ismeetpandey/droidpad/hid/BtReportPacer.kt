@@ -36,15 +36,15 @@ object BtReportPacer {
             return true
         }
 
-        // Returning to full neutral (all axes zero & triggers released) -> dispatch immediately
+        // Returning to full neutral (all buttons released, hat=8, axes=127, padding=0) -> dispatch immediately
         val isNextNeutral = (nextBytes[0].toInt() == 0 &&
             nextBytes[1].toInt() == 0 &&
             (nextBytes[2].toInt() and 0x0F) == HidDescriptors.HAT_NEUTRAL &&
-            nextBytes[3].toInt() == 0 &&
-            nextBytes[4].toInt() == 0 &&
-            nextBytes[5].toInt() == 0 &&
-            nextBytes[6].toInt() == 0 &&
-            nextBytes[7].toInt() == 0 &&
+            nextBytes[3] == HidDescriptors.AXIS_NEUTRAL_BYTE &&
+            nextBytes[4] == HidDescriptors.AXIS_NEUTRAL_BYTE &&
+            nextBytes[5] == HidDescriptors.AXIS_NEUTRAL_BYTE &&
+            nextBytes[6] == HidDescriptors.AXIS_NEUTRAL_BYTE &&
+            nextBytes[7] == HidDescriptors.AXIS_NEUTRAL_BYTE &&
             nextBytes[8].toInt() == 0)
         if (isNextNeutral) return true
 

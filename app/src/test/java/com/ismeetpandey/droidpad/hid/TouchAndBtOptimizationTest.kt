@@ -10,7 +10,7 @@ class TouchAndBtOptimizationTest {
     fun btReportPacerDropsDuplicateQuantizedFramesAndFastPathsButtonsAndNeutralRelease() {
         val neutral = HidReportEncoder.emptyReport()
         val prev = neutral.copyOf()
-        prev[3] = 45 // Left stick X deflected
+        prev[3] = 175.toByte() // Left stick X deflected right from 127 center
 
         // Exact duplicate 9-byte quantized frame -> skip to prevent BT ACL queue bloat
         assertFalse(
@@ -22,7 +22,7 @@ class TouchAndBtOptimizationTest {
         )
 
         // Analog-only change under 8ms -> throttle to keep BT radio queue unblocked
-        val analogTick = prev.copyOf().apply { this[3] = 47 }
+        val analogTick = prev.copyOf().apply { this[3] = 180.toByte() }
         assertFalse(
             BtReportPacer.shouldDispatch(
                 prevBytes = prev,

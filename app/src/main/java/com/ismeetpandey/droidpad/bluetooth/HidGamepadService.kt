@@ -167,6 +167,8 @@ class HidGamepadService : Service() {
     private var currentAdapterName: String? = null
     private var isBtNameSpoofed = false
     private var lastKnownBtEnabled = false
+    @Volatile
+    private var startedWithBtAlreadyOn = false
     private var pendingFreshBtCycleOrBoot = false
     private var freshBtBootUntilElapsedMs: Long = 0L
     private var isTaskRemovedTearDown = false
@@ -289,6 +291,9 @@ class HidGamepadService : Service() {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                     recordTrace("BT_STATE", "action_state=$state")
+                    if (state == BluetoothAdapter.STATE_OFF) {
+                        startedWithBtAlreadyOn = false
+                    }
                     if (state == BluetoothAdapter.STATE_OFF && pendingAutoReEnableAfterOff) {
                         val validWindow = SystemClock.elapsedRealtime() <= pendingAutoReEnableAfterOffUntilMs
                         pendingAutoReEnableAfterOff = false
@@ -451,6 +456,7 @@ class HidGamepadService : Service() {
                             prefs.lastVerifiedBtSpoofName = desiredProfile.btDeviceName
                         }
                         if (resolvedPlugged != null) {
+                            startedWithBtAlreadyOn = false
                             activeDevice = resolvedPlugged
                             pendingReconnectAddress = null
                             pendingAutoBtAddress = null
@@ -582,6 +588,7 @@ class HidGamepadService : Service() {
                                     devAddr != null &&
                                     devAddr != pendingAddr
                             if (!staleConnectingMismatch) {
+                                startedWithBtAlreadyOn = false
                                 cancelPendingConnectTimeoutLocked()
                                 hasDispatchedBtOnce = false
                                 activeDevice = device
@@ -859,6 +866,7 @@ class HidGamepadService : Service() {
         bluetoothAdapter = bm?.adapter
         synchronized(stateLock) {
             lastKnownBtEnabled = isAdapterEnabledSafely(bluetoothAdapter)
+            startedWithBtAlreadyOn = lastKnownBtEnabled
             pendingFreshBtCycleOrBoot = !lastKnownBtEnabled
         }
 
@@ -1162,6 +1170,7 @@ class HidGamepadService : Service() {
             activeBtAdapterName = currentAdapterName,
             btNameSpoofed = isBtNameSpoofed,
             btIdentityHealth = btIdentityMonitor.health,
+            wasBtAlreadyOnAtLaunch = startedWithBtAlreadyOn,
             diagnosticsReport = traceLog.formatReport(
                 versionName = runCatching {
                     packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
@@ -2313,6 +2322,7 @@ class HidGamepadService : Service() {
                 } else {
                     isRegistering = false
                     isAppRegistered = true
+                    startedWithBtAlreadyOn = false
                     if (registeredProfile == null) {
                         registeredProfile = desiredProfile
                     }

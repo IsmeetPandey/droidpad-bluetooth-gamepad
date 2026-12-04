@@ -238,6 +238,30 @@ class BtAutoPipelineTest {
                 alreadyPrompted = false
             )
         )
+        // Cold launch with Bluetooth ALREADY ON before app opened -> MUST warn user to restart BT & app
+        assertTrue(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                canAutoCycleSupported = true,
+                alreadyPrompted = false,
+                wasBtAlreadyOnAtLaunch = true
+            )
+        )
+        // Once connected or already prompted -> MUST NOT interrupt
+        assertFalse(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.CONNECTED,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                canAutoCycleSupported = true,
+                alreadyPrompted = false,
+                wasBtAlreadyOnAtLaunch = true
+            )
+        )
     }
 
     @Test

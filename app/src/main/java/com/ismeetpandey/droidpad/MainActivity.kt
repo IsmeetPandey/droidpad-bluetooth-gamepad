@@ -44,6 +44,7 @@ import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.LaunchFlowDecider
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
+import com.ismeetpandey.droidpad.ui.ConsoleOrbView
 import com.ismeetpandey.droidpad.ui.PrefsStore
 import com.ismeetpandey.droidpad.wifi.WifiConnectionState
 
@@ -56,8 +57,9 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: PrefsStore
 
-    // Hero Telemetry Card
+    // Hero Telemetry Card & Console Tabs
     private lateinit var viewHeroPulseDot: View
+    private lateinit var consoleHeroOrb: ConsoleOrbView
     private lateinit var tvHeroTransportBadge: TextView
     private lateinit var btnOpenTrace: Button
     private lateinit var tvHeroRatePill: TextView
@@ -65,6 +67,13 @@ class MainActivity : Activity() {
     private lateinit var tvStatusDetail: TextView
     private lateinit var btnHeroAction: Button
     private lateinit var btnInspectAndCopyTrace: Button
+
+    private lateinit var tabConnectContainer: LinearLayout
+    private lateinit var tabTuneContainer: LinearLayout
+    private lateinit var tabIdentityContainer: LinearLayout
+    private lateinit var btnTabConnect: Button
+    private lateinit var btnTabTune: Button
+    private lateinit var btnTabIdentity: Button
 
     private enum class StepBadgeState { IDLE, ACTIVE, DONE, ERROR }
 
@@ -383,7 +392,14 @@ class MainActivity : Activity() {
 
     private fun bindViews() {
         viewHeroPulseDot = findViewById(R.id.viewHeroPulseDot)
+        consoleHeroOrb = findViewById(R.id.consoleHeroOrb)
         tvHeroTransportBadge = findViewById(R.id.tvHeroTransportBadge)
+        tabConnectContainer = findViewById(R.id.tabConnectContainer)
+        tabTuneContainer = findViewById(R.id.tabTuneContainer)
+        tabIdentityContainer = findViewById(R.id.tabIdentityContainer)
+        btnTabConnect = findViewById(R.id.btnTabConnect)
+        btnTabTune = findViewById(R.id.btnTabTune)
+        btnTabIdentity = findViewById(R.id.btnTabIdentity)
         btnOpenTrace = findViewById(R.id.btnOpenTrace)
         tvHeroRatePill = findViewById(R.id.tvHeroRatePill)
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
@@ -466,6 +482,11 @@ class MainActivity : Activity() {
         btnHeroAction.setOnClickListener {
             onHeroActionClicked()
         }
+
+        btnTabConnect.setOnClickListener { selectCockpitTab(0) }
+        btnTabTune.setOnClickListener { selectCockpitTab(1) }
+        btnTabIdentity.setOnClickListener { selectCockpitTab(2) }
+        selectCockpitTab(0)
 
         btnGrantPermissions.setOnClickListener {
             requestMissingPermissions()
@@ -962,7 +983,7 @@ class MainActivity : Activity() {
         tvHeroTransportBadge.text = if (isWifi) "Wi-Fi Xbox" else "Bluetooth HID"
         tvHeroRatePill.text = getString(R.string.hero_rate_standby)
         tvHeroRatePill.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-        setPulseColor(R.color.accent_cyan)
+        setPulseColor(R.color.accent_cyan, animate = true)
         tvStatusTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         tvStatusTitle.text = if (isWifi) "Initializing Wi-Fi XInput…" else "Initializing Bluetooth HID…"
         tvStatusDetail.text = if (isWifi) {
@@ -1351,7 +1372,7 @@ class MainActivity : Activity() {
                 WifiConnectionState.ERROR -> R.color.status_red
                 WifiConnectionState.IDLE -> R.color.accent_cyan
             }
-            setPulseColor(wifiColor)
+            setPulseColor(wifiColor, animate = snap.wifiState == WifiConnectionState.CONNECTING || snap.wifiState == WifiConnectionState.DISCOVERING || snap.wifiState == WifiConnectionState.CONNECTED)
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, wifiColor))
             tvStatusTitle.text = when (snap.wifiState) {
                 WifiConnectionState.CONNECTED ->
@@ -1380,7 +1401,7 @@ class MainActivity : Activity() {
                 HidConnectionState.UNSUPPORTED -> R.color.status_red
                 else -> R.color.accent_cyan
             }
-            setPulseColor(statusColor)
+            setPulseColor(statusColor, animate = snap.state == HidConnectionState.CONNECTING || snap.state == HidConnectionState.REGISTERING || snap.state == HidConnectionState.CONNECTED)
             tvStatusTitle.setTextColor(ContextCompat.getColor(this, statusColor))
             tvStatusTitle.text = when (snap.state) {
                 HidConnectionState.CONNECTED -> "Connected to ${snap.connectedDeviceName ?: "Host"}"
@@ -1467,8 +1488,30 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setPulseColor(colorRes: Int) {
-        viewHeroPulseDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, colorRes))
+    private fun setPulseColor(colorRes: Int, animate: Boolean = true) {
+        val c = ContextCompat.getColor(this, colorRes)
+        viewHeroPulseDot.backgroundTintList = ColorStateList.valueOf(c)
+        if (::consoleHeroOrb.isInitialized) {
+            consoleHeroOrb.setStatusColor(c, animateSweep = animate)
+        }
+    }
+
+    private fun selectCockpitTab(index: Int) {
+        tabConnectContainer.visibility = if (index == 0) View.VISIBLE else View.GONE
+        tabTuneContainer.visibility = if (index == 1) View.VISIBLE else View.GONE
+        tabIdentityContainer.visibility = if (index == 2) View.VISIBLE else View.GONE
+
+        val activeText = ContextCompat.getColor(this, R.color.text_primary)
+        val idleText = ContextCompat.getColor(this, R.color.text_secondary)
+
+        btnTabConnect.setBackgroundResource(if (index == 0) R.drawable.bg_tab_active else R.drawable.bg_tab_idle)
+        btnTabConnect.setTextColor(if (index == 0) activeText else idleText)
+
+        btnTabTune.setBackgroundResource(if (index == 1) R.drawable.bg_tab_active else R.drawable.bg_tab_idle)
+        btnTabTune.setTextColor(if (index == 1) activeText else idleText)
+
+        btnTabIdentity.setBackgroundResource(if (index == 2) R.drawable.bg_tab_active else R.drawable.bg_tab_idle)
+        btnTabIdentity.setTextColor(if (index == 2) activeText else idleText)
     }
 
     private fun hasSavedReconnectTarget(
@@ -1691,7 +1734,10 @@ class MainActivity : Activity() {
             return
         }
 
-        if (!isActivityResumed || isLaunchingSystemBtFlow || intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+        if (!isActivityResumed || isLaunchingSystemBtFlow) {
+            return
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) && !snap.wasBtAlreadyOnAtLaunch) {
             return
         }
         val canAutoCycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
@@ -1701,7 +1747,8 @@ class MainActivity : Activity() {
                 hidState = snap.state,
                 guideHealth = guideHealth,
                 canAutoCycleSupported = canAutoCycle,
-                alreadyPrompted = hasPromptedBtConflictThisSession
+                alreadyPrompted = hasPromptedBtConflictThisSession,
+                wasBtAlreadyOnAtLaunch = snap.wasBtAlreadyOnAtLaunch
             )
         ) {
             return
@@ -1710,23 +1757,42 @@ class MainActivity : Activity() {
         hasPromptedBtConflictThisSession = true
         btConflictDialog?.dismiss()
         val isHidError = snap.state == HidConnectionState.ERROR
-        val title = if (isHidError) {
-            getString(R.string.dialog_bt_conflict_hid_title)
-        } else {
-            getString(R.string.dialog_bt_conflict_cycle_title)
+        val isColdBtOn = snap.wasBtAlreadyOnAtLaunch && !isHidError && guideHealth != BtIdentityHealth.NEEDS_BT_CYCLE
+        val title = when {
+            isHidError -> getString(R.string.dialog_bt_conflict_hid_title)
+            isColdBtOn -> getString(R.string.dialog_bt_already_on_title)
+            else -> getString(R.string.dialog_bt_conflict_cycle_title)
         }
-        val message = if (isHidError) {
-            getString(R.string.dialog_bt_conflict_hid_msg)
+        val message = when {
+            isHidError -> getString(R.string.dialog_bt_conflict_hid_msg)
+            isColdBtOn -> getString(R.string.dialog_bt_already_on_msg)
+            else -> getString(R.string.dialog_bt_conflict_cycle_msg, snap.activeProfile.btDeviceName)
+        }
+        val actionLabel = if (isColdBtOn) {
+            getString(R.string.dialog_bt_already_on_action)
         } else {
-            getString(R.string.dialog_bt_conflict_cycle_msg, snap.activeProfile.btDeviceName)
+            getString(R.string.dialog_bt_conflict_action)
         }
         btConflictDialog = AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(message)
-            .setPositiveButton(getString(R.string.dialog_bt_conflict_action)) { _, _ ->
-                triggerCycleBluetooth(showManualHint = false)
+            .setPositiveButton(actionLabel) { _, _ ->
+                if (isColdBtOn) {
+                    if (hidService?.tryAutoCycleBluetooth() == true) {
+                        Toast.makeText(this, "Restarting Bluetooth OFF → ON…", Toast.LENGTH_SHORT).show()
+                    } else {
+                        openBluetoothSettings()
+                        Toast.makeText(
+                            this,
+                            "Turn Bluetooth OFF → ON, then reopen DroidPad cleanly.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    triggerCycleBluetooth(showManualHint = false)
+                }
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(getString(R.string.dialog_bt_already_on_continue), null)
             .setOnDismissListener { btConflictDialog = null }
             .show()
     }
