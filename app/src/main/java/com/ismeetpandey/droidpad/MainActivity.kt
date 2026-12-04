@@ -149,6 +149,7 @@ class MainActivity : Activity() {
 
     private var allowInitialBtAutoReconnect = true
     private var hasAttemptedAutoEnableBt = false
+    private var pendingLaunchOnConnect = false
     private var lastRenderedWifiSignature: String? = null
     private var lastRenderedBtSignature: String? = null
     private var lastSnapshot: HidServiceSnapshot? = null
@@ -298,6 +299,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         isActivityResumed = false
+        pendingLaunchOnConnect = false
         hidService?.stopWifiDiscovery()
         super.onPause()
     }
@@ -1314,6 +1316,18 @@ class MainActivity : Activity() {
         renderWifiHosts(snap)
         renderPairedBtDevices(snap)
         renderBtBroadcastBadge(snap)
+
+        val shouldAutoLaunch = (
+            pendingLaunchOnConnect ||
+                (prefs.instantLaunchEnabled && !intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false))
+            ) &&
+            isActivityResumed &&
+            !isLaunchingGamepad &&
+            LaunchFlowDecider.canOpenController(snap.transportMode, snap.state, snap.wifiState)
+        if (shouldAutoLaunch) {
+            pendingLaunchOnConnect = false
+            launchGamepad()
+        }
     }
 
     private fun setPulseColor(colorRes: Int) {
@@ -1383,6 +1397,7 @@ class MainActivity : Activity() {
         }
 
         if (isConnectedOrConnecting) {
+            pendingLaunchOnConnect = false
             if (isWifi) {
                 hidService?.disconnectWifiHost()
             } else {
@@ -1394,11 +1409,11 @@ class MainActivity : Activity() {
         if (!isWifi && snap != null) {
             val guideHealth = effectiveGuideHealth(snap)
             if (guideHealth == BtIdentityHealth.BT_OFF || guideHealth == BtIdentityHealth.AWAITING_BT_ON) {
-                requestEnableBluetooth()
+                triggerEnableBluetooth()
                 return
             }
             if (guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE) {
-                openBluetoothSettings()
+                triggerCycleBluetooth()
                 return
             }
         }
@@ -1406,6 +1421,7 @@ class MainActivity : Activity() {
         if (isWifi) {
             val ip = prefs.lastWifiIp
             if (!ip.isNullOrBlank()) {
+                pendingLaunchOnConnect = true
                 hidService?.setTransportMode(TransportMode.WIFI_XINPUT)
                 hidService?.connectWifiManual(ip, prefs.lastWifiPort)
             } else {
@@ -1414,6 +1430,7 @@ class MainActivity : Activity() {
         } else {
             val addr = prefs.lastBtAddress
             if (!addr.isNullOrBlank()) {
+                pendingLaunchOnConnect = true
                 hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)
                 hidService?.connectDevice(addr)
             } else {
@@ -1439,16 +1456,11 @@ class MainActivity : Activity() {
             snap.state == HidConnectionState.BT_DISABLED ||
                 guideHealth == BtIdentityHealth.BT_OFF ||
                 guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
-                requestEnableBluetooth()
+                triggerEnableBluetooth()
                 return
             }
             guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
-                Toast.makeText(
-                    this,
-                    "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
-                    Toast.LENGTH_SHORT
-                ).show()
-                openBluetoothSettings()
+                triggerCycleBluetooth(showManualHint = true)
                 return
             }
             !isDiscoverableReady(snap) -> {
@@ -1473,24 +1485,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun triggerEnableBluetooth() {
+        if (hidService?.tryAutoEnableBluetooth() == true) {
+            Toast.makeText(this, "Turning Bluetooth ON automatically…", Toast.LENGTH_SHORT).show()
+        } else {
+            requestEnableBluetooth()
+        }
+    }
+
+    private fun triggerCycleBluetooth(showManualHint: Boolean = false) {
+        if (hidService?.tryAutoCycleBluetooth() == true) {
+            Toast.makeText(this, "Restarting Bluetooth OFF → ON automatically…", Toast.LENGTH_SHORT).show()
+        } else {
+            if (showManualHint) {
+                Toast.makeText(
+                    this,
+                    "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            openBluetoothSettings()
+        }
+    }
+
     private fun onBtGuidePrimaryClicked() {
         val snap = lastSnapshot ?: hidService?.getSnapshot() ?: return
         when (effectiveGuideHealth(snap)) {
             BtIdentityHealth.BT_OFF,
-            BtIdentityHealth.AWAITING_BT_ON -> {
-                if (hidService?.tryAutoEnableBluetooth() == true) {
-                    Toast.makeText(this, "Turning Bluetooth ON automatically…", Toast.LENGTH_SHORT).show()
-                } else {
-                    requestEnableBluetooth()
-                }
-            }
-            BtIdentityHealth.NEEDS_BT_CYCLE -> {
-                if (hidService?.tryAutoCycleBluetooth() == true) {
-                    Toast.makeText(this, "Restarting Bluetooth OFF → ON automatically…", Toast.LENGTH_SHORT).show()
-                } else {
-                    openBluetoothSettings()
-                }
-            }
+            BtIdentityHealth.AWAITING_BT_ON -> triggerEnableBluetooth()
+            BtIdentityHealth.NEEDS_BT_CYCLE -> triggerCycleBluetooth()
             BtIdentityHealth.OEM_RENAME_BLOCKED -> selectTransportMode(TransportMode.WIFI_XINPUT)
             else -> Unit
         }
@@ -1609,8 +1632,10 @@ class MainActivity : Activity() {
                 setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
                 setOnClickListener {
                     if (isConnected) {
+                        pendingLaunchOnConnect = false
                         hidService?.disconnectWifiHost()
                     } else {
+                        pendingLaunchOnConnect = true
                         prefs.lastWifiIp = host.hostIp
                         prefs.lastWifiPort = host.udpPort
                         prefs.lastWifiName = host.pcName
@@ -1687,8 +1712,10 @@ class MainActivity : Activity() {
                 setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
                 setOnClickListener {
                     if (device.isConnected) {
+                        pendingLaunchOnConnect = false
                         hidService?.disconnectCurrentDevice()
                     } else {
+                        pendingLaunchOnConnect = true
                         prefs.lastBtAddress = device.address
                         prefs.transportMode = TransportMode.BLUETOOTH_HID
                         hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)

@@ -1038,6 +1038,14 @@ class GamepadCanvasView @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 var needsButtonMaskRebuild = false
+                var prunedMissingSlots = false
+                for (slot in 0 until MAX_POINTERS) {
+                    val pid = pointerIds[slot]
+                    if (pid != -1 && event.findPointerIndex(pid) < 0) {
+                        clearPointerSlot(slot)
+                        prunedMissingSlots = true
+                    }
+                }
                 for (p in 0 until event.pointerCount) {
                     val pointerId = event.getPointerId(p)
                     val slot = findPointerSlot(pointerId)
@@ -1067,13 +1075,25 @@ class GamepadCanvasView @JvmOverloads constructor(
                         handlePointerMove(slot)
                     }
                 }
-                if (needsButtonMaskRebuild) {
+                if (prunedMissingSlots) {
+                    recomputeFromActivePointers(event, skipPointerId = -1)
+                } else if (needsButtonMaskRebuild) {
                     rebuildTouchButtonsMaskFromSlots()
                 }
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                if (idx !in 0 until event.pointerCount) return true
+                if (idx !in 0 until event.pointerCount) {
+                    if (action == MotionEvent.ACTION_UP) {
+                        clearAllPointers()
+                        resetTouchInputs()
+                        activeLeftAnchorX = restLeftCenterX
+                        activeLeftAnchorY = restLeftCenterY
+                        activeRightAnchorX = restRightCenterX
+                        activeRightAnchorY = restRightCenterY
+                    }
+                    return true
+                }
                 val pointerId = event.getPointerId(idx)
                 val slot = findPointerSlot(pointerId)
                 val removedZone = if (slot >= 0) pointerZones[slot] else ZONE_NONE
@@ -1115,7 +1135,22 @@ class GamepadCanvasView @JvmOverloads constructor(
                         }
                     }
                 }
-                recomputeFromActivePointers(event, skipPointerId = pointerId)
+                if (action == MotionEvent.ACTION_UP) {
+                    clearAllPointers()
+                    resetTouchInputs()
+                    activeLeftAnchorX = restLeftCenterX
+                    activeLeftAnchorY = restLeftCenterY
+                    activeRightAnchorX = restRightCenterX
+                    activeRightAnchorY = restRightCenterY
+                } else {
+                    for (s in 0 until MAX_POINTERS) {
+                        val pid = pointerIds[s]
+                        if (pid != -1 && event.findPointerIndex(pid) < 0) {
+                            clearPointerSlot(s)
+                        }
+                    }
+                    recomputeFromActivePointers(event, skipPointerId = pointerId)
+                }
             }
 
             MotionEvent.ACTION_CANCEL -> {

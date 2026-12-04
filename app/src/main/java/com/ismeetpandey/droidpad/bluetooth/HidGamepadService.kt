@@ -37,6 +37,7 @@ import com.ismeetpandey.droidpad.hid.HidReportEncoder
 import com.ismeetpandey.droidpad.hid.LaunchFlowDecider
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
 import com.ismeetpandey.droidpad.hid.ServiceStopAction
+import com.ismeetpandey.droidpad.hid.BtReportPacer
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 import com.ismeetpandey.droidpad.ui.PrefsStore
@@ -75,6 +76,7 @@ class HidGamepadService : Service() {
         private const val WIFI_TIMEOUT_MS = 8000L
         private const val PROXY_TIMEOUT_MS = 3000L
         private const val REGISTER_TIMEOUT_MS = 2500L
+        private const val CONNECT_TIMEOUT_MS = 6500L
         private const val REREGISTER_TIMEOUT_MS = 1800L
         private const val ASYNC_RENAME_VERIFY_DELAY_MS = 1200L
         private const val MAX_REGISTER_RETRIES = 4
@@ -142,10 +144,11 @@ class HidGamepadService : Service() {
     private var pendingAutoBtAddress: String? = null
     private var pendingProxyTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingRegisterTimeoutFuture: ScheduledFuture<*>? = null
+    private var pendingConnectTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingReregisterTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingRenameVerifyFuture: ScheduledFuture<*>? = null
     private var registerRetryCount = 0
-    private var useNullOutQos = false
+    private var useNullOutQos = true
     private var isReceiverRegistered = false
     private var currentAdapterName: String? = null
     private var isBtNameSpoofed = false
@@ -174,6 +177,17 @@ class HidGamepadService : Service() {
     @Volatile
     private var currentHz: Int = 0
     private var lastHzSampleNanos: Long = System.nanoTime()
+    @Volatile
+    private var lastBtDispatchNanos: Long = 0L
+
+    @Volatile
+    private var hasDispatchedBtOnce: Boolean = false
+    private val btTrailingFlushRunnable = Runnable {
+        if (isDestroyed) return@Runnable
+        synchronized(reportLock) {
+            dispatchTxBufferLocked(forceFlush = true)
+        }
+    }
 
     private val hzTicker = object : Runnable {
         override fun run() {
@@ -299,6 +313,7 @@ class HidGamepadService : Service() {
                 synchronized(stateLock) {
                     cancelPendingProxyTimeoutLocked()
                     cancelPendingRegisterTimeoutLocked()
+                    cancelPendingConnectTimeoutLocked()
                     isProxyRequestInFlight = false
                     hidProxy = null
                     activeDevice = null
@@ -525,6 +540,8 @@ class HidGamepadService : Service() {
                                     devAddr != null &&
                                     devAddr != pendingAddr
                             if (!staleConnectingMismatch) {
+                                cancelPendingConnectTimeoutLocked()
+                                hasDispatchedBtOnce = false
                                 activeDevice = device
                                 btConsecutiveSendFailures.set(0)
                                 if (::prefs.isInitialized && !devAddr.isNullOrBlank()) {
@@ -560,6 +577,8 @@ class HidGamepadService : Service() {
                             val matchesTarget =
                                 devAddr == null || devAddr == activeAddr || devAddr == smAddr
                             if (matchesTarget) {
+                                cancelPendingConnectTimeoutLocked()
+                                hasDispatchedBtOnce = false
                                 activeDevice = null
                                 resetLastReportBuffer()
                                 stateMachine.onDeviceConnectionChanged(
@@ -660,6 +679,19 @@ class HidGamepadService : Service() {
             }
             if (proxy == null || target == null || !hasBluetoothConnectPermission()) return
             reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+        }
+
+        override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
+            if (isDestroyed || !hasBluetoothConnectPermission()) return
+            val proxy: BluetoothHidDevice?
+            val target: BluetoothDevice?
+            synchronized(stateLock) {
+                proxy = hidProxy
+                target = device ?: activeDevice
+            }
+            if (proxy != null && target != null) {
+                sendNeutralReportToDevice(proxy, target)
+            }
         }
 
         private fun reportErrorSafely(
@@ -866,10 +898,12 @@ class HidGamepadService : Service() {
             cancelPendingProxyTimeoutLocked()
             cancelPendingRegisterTimeoutLocked()
             cancelPendingReregisterTimeoutLocked()
+            cancelPendingConnectTimeoutLocked()
             cancelPendingRenameVerifyLocked()
         }
         mainHandler.removeCallbacks(boundedProbeStopRunnable)
         mainHandler.removeCallbacks(btKeepaliveRunnable)
+        mainHandler.removeCallbacks(btTrailingFlushRunnable)
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
@@ -992,6 +1026,7 @@ class HidGamepadService : Service() {
             cancelPendingProxyTimeoutLocked()
             cancelPendingRegisterTimeoutLocked()
             cancelPendingReregisterTimeoutLocked()
+            cancelPendingConnectTimeoutLocked()
             cancelPendingRenameVerifyLocked()
             registeredProfile = null
             pendingReconnectAddress = null
@@ -1255,6 +1290,7 @@ class HidGamepadService : Service() {
         suppressAutoReconnect = true
         mainHandler.removeCallbacks(boundedProbeStopRunnable)
         mainHandler.removeCallbacks(btKeepaliveRunnable)
+        mainHandler.removeCallbacks(btTrailingFlushRunnable)
         if (::prefs.isInitialized) {
             prefs.lastVerifiedBtSpoofName = null
         }
@@ -1262,6 +1298,7 @@ class HidGamepadService : Service() {
             pendingReconnectAddress = null
             pendingAutoBtAddress = null
             cancelPendingReregisterTimeoutLocked()
+            cancelPendingConnectTimeoutLocked()
             cancelPendingRenameVerifyLocked()
         }
         if (::wifiDiscovery.isInitialized) {
@@ -1807,13 +1844,22 @@ class HidGamepadService : Service() {
         } catch (_: SecurityException) {
             false
         }
-        if (!ok) {
+        if (ok) {
             synchronized(stateLock) {
                 if (stateMachine.state == HidConnectionState.CONNECTING &&
                     stateMachine.connectedDeviceAddress == target.address
                 ) {
+                    schedulePendingConnectTimeoutLocked(target.address)
+                }
+            }
+        } else {
+            synchronized(stateLock) {
+                cancelPendingConnectTimeoutLocked()
+                if (stateMachine.state == HidConnectionState.CONNECTING &&
+                    stateMachine.connectedDeviceAddress == target.address
+                ) {
                     stateMachine.onConnectFailedPreservingReady(
-                        "Connect failed — tap Discoverable and re-pair from laptop Bluetooth"
+                        "Connect failed — tap Discoverable and re-pair from host Bluetooth"
                     )
                 }
             }
@@ -1841,6 +1887,7 @@ class HidGamepadService : Service() {
 
         synchronized(stateLock) {
             pendingAutoBtAddress = null
+            cancelPendingConnectTimeoutLocked()
             proxy = hidProxy
             val connectingAddr = if (stateMachine.state == HidConnectionState.CONNECTING) {
                 stateMachine.connectedDeviceAddress
@@ -1916,7 +1963,7 @@ class HidGamepadService : Service() {
         }
     }
 
-    private fun dispatchTxBufferLocked() {
+    private fun dispatchTxBufferLocked(forceFlush: Boolean = false) {
         val proxy: BluetoothHidDevice?
         val target: BluetoothDevice?
         val canSend: Boolean
@@ -1928,6 +1975,30 @@ class HidGamepadService : Service() {
             canSend = stateMachine.canSendReports()
         }
         if (!isBtMode || proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) return
+
+        val nowNanos = System.nanoTime()
+        if (hasDispatchedBtOnce) {
+            val shouldSend = synchronized(lastReportLock) {
+                BtReportPacer.shouldDispatch(
+                    prevBytes = lastReportBuffer,
+                    nextBytes = txBuffer,
+                    elapsedNanos = nowNanos - lastBtDispatchNanos
+                )
+            }
+            if (!shouldSend) {
+                if (!forceFlush) {
+                    // Schedule a trailing flush so the final resting stick position always lands
+                    // even when high-Hz (120/240Hz) touch motion is coalesced to 125 Hz.
+                    mainHandler.removeCallbacks(btTrailingFlushRunnable)
+                    mainHandler.postDelayed(btTrailingFlushRunnable, 9L)
+                }
+                return
+            }
+        }
+        mainHandler.removeCallbacks(btTrailingFlushRunnable)
+        lastBtDispatchNanos = nowNanos
+        hasDispatchedBtOnce = true
+
         synchronized(lastReportLock) {
             System.arraycopy(txBuffer, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
         }
@@ -2021,6 +2092,9 @@ class HidGamepadService : Service() {
     }
 
     private fun resetLastReportBuffer() {
+        mainHandler.removeCallbacks(btTrailingFlushRunnable)
+        hasDispatchedBtOnce = false
+        lastBtDispatchNanos = 0L
         synchronized(lastReportLock) {
             System.arraycopy(emptyReportBytes, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
         }
@@ -2034,6 +2108,7 @@ class HidGamepadService : Service() {
                 cancelPendingProxyTimeoutLocked()
                 cancelPendingRegisterTimeoutLocked()
                 cancelPendingReregisterTimeoutLocked()
+                cancelPendingConnectTimeoutLocked()
                 registerRetryCount = 0
                 isProxyRequestInFlight = false
                 isRegistering = false
@@ -2351,6 +2426,50 @@ class HidGamepadService : Service() {
     private fun cancelPendingRegisterTimeoutLocked() {
         pendingRegisterTimeoutFuture?.cancel(false)
         pendingRegisterTimeoutFuture = null
+    }
+
+    private fun schedulePendingConnectTimeoutLocked(address: String) {
+        pendingConnectTimeoutFuture?.cancel(false)
+        pendingConnectTimeoutFuture = try {
+            btExecutor.schedule({
+                if (isDestroyed) return@schedule
+                var timedOut = false
+                synchronized(stateLock) {
+                    pendingConnectTimeoutFuture = null
+                    val proxy = hidProxy
+                    val target = findBondedDevice(address)
+                    val osState = if (proxy != null && target != null && hasBluetoothConnectPermission()) {
+                        try {
+                            proxy.getConnectionState(target)
+                        } catch (_: SecurityException) {
+                            BluetoothProfile.STATE_DISCONNECTED
+                        }
+                    } else {
+                        BluetoothProfile.STATE_DISCONNECTED
+                    }
+                    if (stateMachine.state == HidConnectionState.CONNECTING &&
+                        stateMachine.connectedDeviceAddress == address &&
+                        osState != BluetoothProfile.STATE_CONNECTED
+                    ) {
+                        stateMachine.onConnectFailedPreservingReady(
+                            "Host did not accept HID link — enable Input Device on target Android or re-pair"
+                        )
+                        timedOut = true
+                    }
+                }
+                if (timedOut) {
+                    notifyListeners()
+                    updateNotification()
+                }
+            }, CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    private fun cancelPendingConnectTimeoutLocked() {
+        pendingConnectTimeoutFuture?.cancel(false)
+        pendingConnectTimeoutFuture = null
     }
 
     private fun findBondedDevice(address: String): BluetoothDevice? {
