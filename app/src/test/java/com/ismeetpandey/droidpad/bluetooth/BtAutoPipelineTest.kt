@@ -239,4 +239,54 @@ class BtAutoPipelineTest {
             )
         )
     }
+
+    @Test
+    fun uiStatusResolversNeverShowPreparingOrReadyToPairWhenConnected() {
+        // Even if identity health temporarily reports APPLYING or NEEDS_BT_CYCLE while
+        // already connected, the button MUST show CONNECTED_DISCOVERABLE (never PREPARING_HID)
+        // and the broadcast badge MUST show CONNECTED_HOST (never READY_TO_PAIR).
+        assertEquals(
+            BtActionButtonMode.CONNECTED_DISCOVERABLE,
+            BtAutoPipeline.resolveDiscoverableButtonMode(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.CONNECTED,
+                guideHealth = BtIdentityHealth.APPLYING
+            )
+        )
+        assertEquals(
+            BtBadgeMode.CONNECTED_HOST,
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = HidConnectionState.CONNECTED,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                isNameSpoofed = true,
+                adapterName = "Xbox Wireless Controller"
+            )
+        )
+        assertEquals(
+            BtBadgeMode.CONNECTING_HOST,
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = HidConnectionState.CONNECTING,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                isNameSpoofed = true,
+                adapterName = "Xbox Wireless Controller"
+            )
+        )
+        assertEquals(
+            BtBadgeMode.READY_TO_PAIR,
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                isNameSpoofed = true,
+                adapterName = "Xbox Wireless Controller"
+            )
+        )
+        assertEquals(
+            BtActionButtonMode.PREPARING_HID,
+            BtAutoPipeline.resolveDiscoverableButtonMode(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.REGISTERING,
+                guideHealth = BtIdentityHealth.APPLYING
+            )
+        )
+    }
 }

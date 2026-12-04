@@ -31,7 +31,9 @@ import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ismeetpandey.droidpad.bluetooth.AutoNextStep
+import com.ismeetpandey.droidpad.bluetooth.BtActionButtonMode
 import com.ismeetpandey.droidpad.bluetooth.BtAutoPipeline
+import com.ismeetpandey.droidpad.bluetooth.BtBadgeMode
 import com.ismeetpandey.droidpad.bluetooth.BtIdentityHealth
 import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
@@ -1076,6 +1078,7 @@ class MainActivity : Activity() {
             when {
                 !step1Ok -> applyStepPill(tvSetupStep2, StepBadgeState.IDLE, "2 · HID")
                 hidState == HidConnectionState.ERROR -> applyStepPill(tvSetupStep2, StepBadgeState.ERROR, "✕ HID Err")
+                hidState == HidConnectionState.CONNECTED -> applyStepPill(tvSetupStep2, StepBadgeState.DONE, "✓ HID Ready")
                 hidState == HidConnectionState.REGISTERING || !hidRegistered ->
                     applyStepPill(tvSetupStep2, StepBadgeState.ACTIVE, "⏳ Registering")
                 guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE || guideHealth == BtIdentityHealth.AWAITING_BT_ON ->
@@ -1158,34 +1161,32 @@ class MainActivity : Activity() {
 
     private fun updateDiscoverableButtonState(snap: HidServiceSnapshot?) {
         val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
-        when {
-            snap == null || snap.state == HidConnectionState.REGISTERING ||
-                snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+        val mode = snap?.transportMode ?: prefs.transportMode
+        when (BtAutoPipeline.resolveDiscoverableButtonMode(mode, snap?.state, guideHealth)) {
+            BtActionButtonMode.PREPARING_HID -> {
                 btnDiscoverable.text = getString(R.string.btn_discoverable_preparing)
                 btnDiscoverable.isEnabled = false
                 btnDiscoverable.alpha = 0.55f
             }
-            snap.state == HidConnectionState.BT_DISABLED ||
-                guideHealth == BtIdentityHealth.BT_OFF ||
-                guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+            BtActionButtonMode.TURN_ON_BT -> {
                 btnDiscoverable.text = getString(R.string.hero_action_turn_on_bt)
                 btnDiscoverable.isEnabled = true
                 btnDiscoverable.alpha = 1.0f
             }
-            guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+            BtActionButtonMode.CYCLE_BT_FIRST -> {
                 btnDiscoverable.text = getString(R.string.btn_discoverable_cycle_first)
                 btnDiscoverable.isEnabled = true
                 btnDiscoverable.alpha = 1.0f
             }
-            isDiscoverableReady(snap) -> {
-                btnDiscoverable.text = getString(R.string.btn_make_discoverable)
+            BtActionButtonMode.CONNECTED_DISCOVERABLE -> {
+                btnDiscoverable.text = getString(R.string.btn_make_discoverable_connected)
                 btnDiscoverable.isEnabled = true
                 btnDiscoverable.alpha = 1.0f
             }
-            else -> {
-                btnDiscoverable.text = getString(R.string.btn_discoverable_preparing)
-                btnDiscoverable.isEnabled = false
-                btnDiscoverable.alpha = 0.55f
+            BtActionButtonMode.READY_DISCOVERABLE -> {
+                btnDiscoverable.text = getString(R.string.btn_make_discoverable)
+                btnDiscoverable.isEnabled = true
+                btnDiscoverable.alpha = 1.0f
             }
         }
     }
@@ -1222,17 +1223,33 @@ class MainActivity : Activity() {
 
     private fun renderBtBroadcastBadge(snap: HidServiceSnapshot) {
         val adapterName = snap.activeBtAdapterName
-        when {
-            snap.btIdentityHealth == BtIdentityHealth.VERIFIED_CONTROLLER -> {
-                val verifiedName = adapterName ?: snap.activeProfile.btDeviceName
-                tvBtBroadcastName.text = getString(R.string.bt_verified_identity_fmt, verifiedName)
+        val identityName = adapterName ?: snap.activeProfile.btDeviceName
+        val hostName = snap.connectedDeviceName ?: "Host"
+        when (
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = snap.state,
+                guideHealth = effectiveGuideHealth(snap),
+                isNameSpoofed = snap.btNameSpoofed,
+                adapterName = adapterName
+            )
+        ) {
+            BtBadgeMode.CONNECTED_HOST -> {
+                tvBtBroadcastName.text = getString(R.string.bt_connected_identity_fmt, hostName, identityName)
                 tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
             }
-            snap.btNameSpoofed && !adapterName.isNullOrBlank() -> {
+            BtBadgeMode.CONNECTING_HOST -> {
+                tvBtBroadcastName.text = getString(R.string.bt_connecting_identity_fmt, hostName, identityName)
+                tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.status_amber))
+            }
+            BtBadgeMode.READY_TO_PAIR -> {
+                tvBtBroadcastName.text = getString(R.string.bt_verified_identity_fmt, identityName)
+                tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
+            }
+            BtBadgeMode.BROADCAST_NAME_MATCHED -> {
                 tvBtBroadcastName.text = "Broadcast Name: $adapterName"
                 tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
             }
-            !adapterName.isNullOrBlank() -> {
+            BtBadgeMode.BROADCAST_NAME_PENDING -> {
                 tvBtBroadcastName.text = "Broadcast Name: $adapterName"
                 tvBtBroadcastName.setTextColor(
                     ContextCompat.getColor(
@@ -1241,7 +1258,7 @@ class MainActivity : Activity() {
                     )
                 )
             }
-            else -> renderIdleBroadcastBadge(snap.activeProfile)
+            BtBadgeMode.IDLE_DEFAULT -> renderIdleBroadcastBadge(snap.activeProfile)
         }
     }
 
@@ -1564,27 +1581,27 @@ class MainActivity : Activity() {
         }
         val snap = lastSnapshot ?: hidService?.getSnapshot()
         val guideHealth = if (snap != null) effectiveGuideHealth(snap) else BtIdentityHealth.DISABLED
-        when {
-            snap == null || snap.state == HidConnectionState.REGISTERING ||
-                snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+        val btnMode = BtAutoPipeline.resolveDiscoverableButtonMode(
+            transportMode = snap?.transportMode ?: prefs.transportMode,
+            hidState = snap?.state,
+            guideHealth = guideHealth
+        )
+        when (btnMode) {
+            BtActionButtonMode.PREPARING_HID -> {
                 armAutoBtPipeline()
                 Toast.makeText(this, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
                 return
             }
-            snap.state == HidConnectionState.BT_DISABLED ||
-                guideHealth == BtIdentityHealth.BT_OFF ||
-                guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+            BtActionButtonMode.TURN_ON_BT -> {
                 triggerEnableBluetooth()
                 return
             }
-            guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+            BtActionButtonMode.CYCLE_BT_FIRST -> {
                 triggerCycleBluetooth(showManualHint = true)
                 return
             }
-            !isDiscoverableReady(snap) -> {
-                Toast.makeText(this, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()
-                return
-            }
+            BtActionButtonMode.CONNECTED_DISCOVERABLE,
+            BtActionButtonMode.READY_DISCOVERABLE -> Unit
         }
 
         pendingLaunchOnConnect = true

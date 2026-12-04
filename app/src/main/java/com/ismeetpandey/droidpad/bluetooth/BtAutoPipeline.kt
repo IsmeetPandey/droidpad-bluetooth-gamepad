@@ -12,6 +12,23 @@ enum class AutoNextStep {
     LAUNCH_GAMEPAD
 }
 
+enum class BtActionButtonMode {
+    PREPARING_HID,
+    TURN_ON_BT,
+    CYCLE_BT_FIRST,
+    CONNECTED_DISCOVERABLE,
+    READY_DISCOVERABLE
+}
+
+enum class BtBadgeMode {
+    CONNECTED_HOST,
+    CONNECTING_HOST,
+    READY_TO_PAIR,
+    BROADCAST_NAME_MATCHED,
+    BROADCAST_NAME_PENDING,
+    IDLE_DEFAULT
+}
+
 /**
  * Pure Kotlin state-driven planner for DroidPad's seamless Bluetooth auto-setup flow:
  * once the user grants permissions / turns on Bluetooth, drives Step 1 -> Step 2 -> Step 3 -> Launch
@@ -98,5 +115,56 @@ object BtAutoPipeline {
             return true
         }
         return guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE && !canAutoCycleSupported
+    }
+
+    /**
+     * Resolves the Discoverable/Pair button state cleanly so an already-CONNECTED controller
+     * never falls back to "Preparing HID…" even if identity verification is still settling.
+     */
+    fun resolveDiscoverableButtonMode(
+        transportMode: TransportMode,
+        hidState: HidConnectionState?,
+        guideHealth: BtIdentityHealth
+    ): BtActionButtonMode {
+        if (hidState == HidConnectionState.CONNECTED &&
+            transportMode == TransportMode.BLUETOOTH_HID
+        ) {
+            return BtActionButtonMode.CONNECTED_DISCOVERABLE
+        }
+        if (hidState == HidConnectionState.BT_DISABLED ||
+            guideHealth == BtIdentityHealth.BT_OFF ||
+            guideHealth == BtIdentityHealth.AWAITING_BT_ON
+        ) {
+            return BtActionButtonMode.TURN_ON_BT
+        }
+        if (guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE) {
+            return BtActionButtonMode.CYCLE_BT_FIRST
+        }
+        val readyForPairing = transportMode == TransportMode.BLUETOOTH_HID &&
+            (hidState == HidConnectionState.READY || hidState == HidConnectionState.CONNECTING) &&
+            guideHealth != BtIdentityHealth.APPLYING
+        return if (readyForPairing) {
+            BtActionButtonMode.READY_DISCOVERABLE
+        } else {
+            BtActionButtonMode.PREPARING_HID
+        }
+    }
+
+    /**
+     * Resolves the Broadcast / Identity status line so an active connection displays
+     * the connected host name rather than "Ready to Pair as Controller".
+     */
+    fun resolveBroadcastBadgeMode(
+        hidState: HidConnectionState,
+        guideHealth: BtIdentityHealth,
+        isNameSpoofed: Boolean,
+        adapterName: String?
+    ): BtBadgeMode = when {
+        hidState == HidConnectionState.CONNECTED -> BtBadgeMode.CONNECTED_HOST
+        hidState == HidConnectionState.CONNECTING -> BtBadgeMode.CONNECTING_HOST
+        guideHealth == BtIdentityHealth.VERIFIED_CONTROLLER -> BtBadgeMode.READY_TO_PAIR
+        isNameSpoofed && !adapterName.isNullOrBlank() -> BtBadgeMode.BROADCAST_NAME_MATCHED
+        !adapterName.isNullOrBlank() -> BtBadgeMode.BROADCAST_NAME_PENDING
+        else -> BtBadgeMode.IDLE_DEFAULT
     }
 }

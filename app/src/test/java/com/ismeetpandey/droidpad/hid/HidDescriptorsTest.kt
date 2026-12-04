@@ -51,12 +51,12 @@ class HidDescriptorsTest {
     }
 
     @Test
-    fun descriptor_declaresSimulationTriggersWithoutDirectInputRxRyDriftAxes() {
+    fun descriptor_hasZeroUnipolarAxesSoBrowsersAndWindowsNeverDriftUpward() {
         val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
-        var usagePage = 0
-        var hasSimBrake = false
-        var hasSimAccel = false
-        var hasGenericRxOrRy = false
+        var logicalMin = 0
+        var logicalMax = 0
+        var hasCenteredRightStickY = false
+        var hasUnipolarDataInput = false
         var i = 0
         while (i < d.size) {
             val prefix = d[i].toInt() and 0xFF
@@ -69,20 +69,27 @@ class HidDescriptorsTest {
             for (b in 0 until dataLen) {
                 value = value or ((d[i + 1 + b].toInt() and 0xFF) shl (8 * b))
             }
+            val signedValue = when (dataLen) {
+                1 -> value.toByte().toInt()
+                2 -> value.toShort().toInt()
+                else -> value
+            }
 
-            if (type == 1 && tag == 0) usagePage = value // Global Usage Page
-            if (type == 2 && tag == 0) { // Local Usage
-                if (usagePage == 0x01 && (value == 0x33 || value == 0x34)) {
-                    hasGenericRxOrRy = true
+            if (type == 1 && tag == 1) logicalMin = signedValue // Logical Minimum
+            if (type == 1 && tag == 2) logicalMax = signedValue // Logical Maximum
+            if (type == 2 && tag == 0 && value == 0x35) hasCenteredRightStickY = true // Usage Rz
+            if (type == 0 && tag == 8 && (value and 0x01) == 0) { // Input Data
+                if (logicalMin == 0 && logicalMax == 255) {
+                    hasUnipolarDataInput = true
                 }
-                if (usagePage == 0x02 && value == 0xC5) hasSimBrake = true
-                if (usagePage == 0x02 && value == 0xC4) hasSimAccel = true
             }
             i += 1 + dataLen
         }
-        assertTrue("Expected Simulation Brake (0xC5) for LT", hasSimBrake)
-        assertTrue("Expected Simulation Accelerator (0xC4) for RT", hasSimAccel)
-        assertTrue("Generic Desktop Rx/Ry causes resting -1.0 upward drift in Windows DirectInput", !hasGenericRxOrRy)
+        assertTrue("Expected Right Stick Y (Rz)", hasCenteredRightStickY)
+        assertTrue(
+            "0..255 unipolar axis resting at 0 becomes -1.0 (full UP) in Chromium RawInput & DirectInput",
+            !hasUnipolarDataInput
+        )
     }
 
     @Test

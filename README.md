@@ -1,4 +1,4 @@
-# DroidPad v2.9.1 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
+# DroidPad v2.9.2 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,20 +15,23 @@
 
 ---
 
-## Downloads (v2.9.1)
+## Downloads (v2.9.2)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.1-release.apk`](release/DroidPad-HID-v2.9.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Real functional optimization across Pro, Racing Wheel (`atan2` circular rim steering + responsive tall pedals), Arcade Fighter (dual Hat + Stick sync), and smart BT-already-ON conflict prompt on Android 13+. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.2-release.apk`](release/DroidPad-HID-v2.9.2-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Zero-drift Chromium/Windows HID descriptor (`X, Y, Z, Rz` sticks + Digital `L2/R2` Buttons 7 & 8), accurate Connected UI badges, and functional Pro/Racing/Arcade layouts. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.9.1 (Zero-Drift Simulation Triggers, Smart BT Refresh & Layout Physics)
+## What's New in v2.9.2 (Zero Browser/Windows Cursor Drift & Connected UI Sync)
+
+- **Browser & Windows Zero-Drift HID Descriptor (`HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR`):** Live Chromium (`navigator.getGamepads()`) verification showed that any unipolar `0..255` trigger axis resting at `0` normalizes to `-1.0` on `axes[3]` / `axes[4]` in Chromium `RawInputGamepadDeviceWin`, dragging browser virtual cursors and DirectInput cameras straight UP. Replacing Bytes 7–8 with constant padding while mapping `L2/R2` onto standard digital Buttons 7 & 8 keeps every stick & browser axis (`axes[0..8]`) at exact `0.0` rest *(forget & re-pair DroidPad once on Windows so Windows reloads the updated descriptor)*.
+- **Connected Status UI Glitch Fix (`BtAutoPipeline.resolveDiscoverableButtonMode` / `resolveBroadcastBadgeMode`, `MainActivity`, `WirelessConnectionOverlay`):** Fixed the bug where `Preparing HID…` or `✓ Ready to Pair as Controller` could still show even after the controller was already `CONNECTED`. Now connected hosts display `✓ Connected to <Host> (<Identity>)` and `Pair New Device`.
 
 - **Windows Zero-Drift HID Triggers (`HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR` + `bt_xinput_bridge.py`):** Replaced Generic Desktop `Rx`/`Ry` (`0x33`/`0x34`) on Bytes 7–8 with standard **Simulation Controls (`0x02`) `Brake` (`0xC5`) & `Accelerator` (`0xC4`)** plus 4-axis/button `L2/R2` safety in the PC bridge. Eliminates Windows DirectInput's resting `-1.0` camera/scroll-up bug in **GTA San Andreas**, **Minecraft**, and Windows menus *(forget & re-pair DroidPad once on Windows so Windows reloads the updated SDP descriptor)*.
 - **Smart "Bluetooth Already ON" Conflict Detector (`BtAutoPipeline.shouldPromptBtAlreadyOnConflict` + `MainActivity`):** When Bluetooth was already ON before launch and hits an OS-level name refresh requirement (`NEEDS_BT_CYCLE` on Android 13+) or another app's HID slot error (`HidConnectionState.ERROR`), DroidPad prompts once to toggle Bluetooth OFF → ON and auto-resumes with no app restart needed (verified sessions stay zero-interruption).

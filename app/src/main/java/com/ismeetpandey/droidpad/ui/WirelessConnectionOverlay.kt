@@ -14,6 +14,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.ismeetpandey.droidpad.R
+import com.ismeetpandey.droidpad.bluetooth.BtActionButtonMode
+import com.ismeetpandey.droidpad.bluetooth.BtAutoPipeline
+import com.ismeetpandey.droidpad.bluetooth.BtBadgeMode
 import com.ismeetpandey.droidpad.bluetooth.BtIdentityHealth
 import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
@@ -172,17 +175,19 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
         btnOverlayDiscoverable.setOnClickListener {
             val snap = lastOverlaySnapshot ?: hidService?.getSnapshot()
-            when {
-                snap == null || snap.state == HidConnectionState.REGISTERING ||
-                    snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+            val mode = BtAutoPipeline.resolveDiscoverableButtonMode(
+                transportMode = snap?.transportMode ?: (prefs?.transportMode ?: TransportMode.BLUETOOTH_HID),
+                hidState = snap?.state,
+                guideHealth = lastGuideHealth
+            )
+            when (mode) {
+                BtActionButtonMode.PREPARING_HID -> {
                     Toast.makeText(context, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
                 }
-                snap.state == HidConnectionState.BT_DISABLED ||
-                    lastGuideHealth == BtIdentityHealth.BT_OFF ||
-                    lastGuideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+                BtActionButtonMode.TURN_ON_BT -> {
                     onEnableBluetoothRequested?.invoke()
                 }
-                lastGuideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+                BtActionButtonMode.CYCLE_BT_FIRST -> {
                     if (hidService?.tryAutoCycleBluetooth() != true) {
                         Toast.makeText(
                             context,
@@ -192,10 +197,8 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                         onOpenBluetoothSettingsRequested?.invoke()
                     }
                 }
-                !isDiscoverableReady(snap) -> {
-                    Toast.makeText(context, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()
-                }
-                else -> {
+                BtActionButtonMode.CONNECTED_DISCOVERABLE,
+                BtActionButtonMode.READY_DISCOVERABLE -> {
                     hidService?.ensureControllerBtIdentityApplied()
                     onDiscoverableRequested?.invoke()
                 }
@@ -451,17 +454,41 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
 
         val spoofEnabled = prefs?.spoofControllerNameEnabled ?: true
         val adapterName = snap.activeBtAdapterName
-        when {
-            snap.btIdentityHealth == BtIdentityHealth.VERIFIED_CONTROLLER -> {
-                val verifiedName = adapterName ?: snap.activeProfile.btDeviceName
-                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_verified_identity_fmt, verifiedName)
+        val identityName = adapterName ?: snap.activeProfile.btDeviceName
+        val hostName = snap.connectedDeviceName ?: "Host"
+        val effectiveGuideHealth = when {
+            snap.transportMode != TransportMode.BLUETOOTH_HID -> BtIdentityHealth.DISABLED
+            snap.state == HidConnectionState.PERMISSION_REQUIRED ||
+                snap.state == HidConnectionState.UNSUPPORTED -> BtIdentityHealth.DISABLED
+            snap.state == HidConnectionState.BT_DISABLED &&
+                snap.btIdentityHealth == BtIdentityHealth.DISABLED -> BtIdentityHealth.BT_OFF
+            else -> snap.btIdentityHealth
+        }
+        when (
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = snap.state,
+                guideHealth = effectiveGuideHealth,
+                isNameSpoofed = snap.btNameSpoofed,
+                adapterName = adapterName
+            )
+        ) {
+            BtBadgeMode.CONNECTED_HOST -> {
+                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_connected_identity_fmt, hostName, identityName)
                 tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
             }
-            snap.btNameSpoofed && !adapterName.isNullOrBlank() -> {
+            BtBadgeMode.CONNECTING_HOST -> {
+                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_connecting_identity_fmt, hostName, identityName)
+                tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.status_amber))
+            }
+            BtBadgeMode.READY_TO_PAIR -> {
+                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_verified_identity_fmt, identityName)
+                tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
+            }
+            BtBadgeMode.BROADCAST_NAME_MATCHED -> {
                 tvOverlayBtBroadcastName.text = "Broadcast Name: $adapterName"
                 tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
             }
-            !adapterName.isNullOrBlank() -> {
+            BtBadgeMode.BROADCAST_NAME_PENDING -> {
                 tvOverlayBtBroadcastName.text = "Broadcast Name: $adapterName"
                 tvOverlayBtBroadcastName.setTextColor(
                     ContextCompat.getColor(
@@ -470,7 +497,7 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                     )
                 )
             }
-            else -> updateBroadcastChipFromPrefs(snap.activeProfile)
+            BtBadgeMode.IDLE_DEFAULT -> updateBroadcastChipFromPrefs(snap.activeProfile)
         }
 
         renderOverlayBtGuide(snap)
@@ -663,34 +690,32 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 snap.btIdentityHealth == BtIdentityHealth.DISABLED -> BtIdentityHealth.BT_OFF
             else -> snap.btIdentityHealth
         }
-        when {
-            snap == null || snap.state == HidConnectionState.REGISTERING ||
-                snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+        val mode = snap?.transportMode ?: (prefs?.transportMode ?: TransportMode.BLUETOOTH_HID)
+        when (BtAutoPipeline.resolveDiscoverableButtonMode(mode, snap?.state, guideHealth)) {
+            BtActionButtonMode.PREPARING_HID -> {
                 btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_preparing)
                 btnOverlayDiscoverable.isEnabled = false
                 btnOverlayDiscoverable.alpha = 0.55f
             }
-            snap.state == HidConnectionState.BT_DISABLED ||
-                guideHealth == BtIdentityHealth.BT_OFF ||
-                guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
+            BtActionButtonMode.TURN_ON_BT -> {
                 btnOverlayDiscoverable.text = context.getString(R.string.hero_action_turn_on_bt)
                 btnOverlayDiscoverable.isEnabled = true
                 btnOverlayDiscoverable.alpha = 1.0f
             }
-            guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
+            BtActionButtonMode.CYCLE_BT_FIRST -> {
                 btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_cycle_first)
                 btnOverlayDiscoverable.isEnabled = true
                 btnOverlayDiscoverable.alpha = 1.0f
             }
-            isDiscoverableReady(snap) -> {
-                btnOverlayDiscoverable.text = context.getString(R.string.btn_make_discoverable)
+            BtActionButtonMode.CONNECTED_DISCOVERABLE -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_make_discoverable_connected)
                 btnOverlayDiscoverable.isEnabled = true
                 btnOverlayDiscoverable.alpha = 1.0f
             }
-            else -> {
-                btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_preparing)
-                btnOverlayDiscoverable.isEnabled = false
-                btnOverlayDiscoverable.alpha = 0.55f
+            BtActionButtonMode.READY_DISCOVERABLE -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_make_discoverable)
+                btnOverlayDiscoverable.isEnabled = true
+                btnOverlayDiscoverable.alpha = 1.0f
             }
         }
     }
