@@ -21,6 +21,7 @@ import com.ismeetpandey.droidpad.hid.GyroMath
 import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.HidDescriptors
 import com.ismeetpandey.droidpad.hid.InputMath
+import com.ismeetpandey.droidpad.hid.LayoutInputOptimizer
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.wifi.WifiConnectionState
 import kotlin.math.abs
@@ -102,6 +103,8 @@ class GamepadCanvasView @JvmOverloads constructor(
     private val pointerLastX = FloatArray(MAX_POINTERS)
     private val pointerLastY = FloatArray(MAX_POINTERS)
     private val pointerMovedBeyondSlop = BooleanArray(MAX_POINTERS)
+    private val wheelAnchorAngleRad = FloatArray(MAX_POINTERS)
+    private val lastWheelHapticBucket = IntArray(MAX_POINTERS)
 
     // Hit-test scratch outputs (zero allocations)
     private var hitZone = ZONE_NONE
@@ -593,7 +596,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         // 6-button 2x3 fight grid on right (Top: X, Y, RB | Bottom: A, B, LB)
         val colSpacing = m.arcadeColSpacing
         val rowSpacing = m.arcadeRowSpacing
-        val gridRightCenter = wf * 0.89f
+        val gridRightCenter = wf * 0.875f
         val col1X = gridRightCenter - colSpacing * 2f
         val col2X = gridRightCenter - colSpacing
         val col3X = gridRightCenter
@@ -648,9 +651,19 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         drawHud(canvas)
 
-        val mergedLeftX = GyroMath.mergeStickAxis(leftStickX, extGyroLeftX)
-        val mergedRightX = GyroMath.mergeStickAxis(rightStickX, extGyroRightX)
-        val mergedRightY = GyroMath.mergeStickAxis(rightStickY, extGyroRightY)
+        val (drawLx, drawLy) = LayoutInputOptimizer.buildLayoutAwareAxes(
+            layout = controlLayout,
+            rawLeftX = leftStickX,
+            rawLeftY = leftStickY,
+            dpadDx = dpadDx,
+            dpadDy = dpadDy,
+            hatSwitch = currentHat,
+            deadzone = deadzone
+        )
+        val (drawRx, drawRy) = LayoutInputOptimizer.applyRadialDeadzone(rightStickX, rightStickY, deadzone)
+        val mergedLeftX = GyroMath.mergeStickAxis(drawLx, extGyroLeftX)
+        val mergedRightX = GyroMath.mergeStickAxis(drawRx, extGyroRightX)
+        val mergedRightY = GyroMath.mergeStickAxis(drawRy, extGyroRightY)
         val mergedLeftTrig = max(touchLeftTrigger, extKeyLeftTrigger)
         val mergedRightTrig = max(touchRightTrigger, extKeyRightTrigger)
         var mergedButtons = touchButtonsMask or extKeyButtonsMask
@@ -661,7 +674,7 @@ class GamepadCanvasView @JvmOverloads constructor(
             if (floatingSticksEnabled) {
                 canvas.drawRoundRect(leftStickZoneRect, 24f, 24f, stickZoneHintPaint)
             }
-            drawStick(canvas, activeLeftAnchorX, activeLeftAnchorY, mergedLeftX, leftStickY)
+            drawStick(canvas, activeLeftAnchorX, activeLeftAnchorY, mergedLeftX, drawLy)
         }
         if (hasRightStick) {
             if (floatingSticksEnabled) {
@@ -1008,6 +1021,15 @@ class GamepadCanvasView @JvmOverloads constructor(
                         pointerLastX[slot] = x
                         pointerLastY[slot] = y
                         pointerMovedBeyondSlop[slot] = false
+                        if (hitZone == ZONE_STEERING_WHEEL) {
+                            wheelAnchorAngleRad[slot] = LayoutInputOptimizer.computeAngleRad(
+                                x = x,
+                                y = y,
+                                centerX = wheelCenterX,
+                                centerY = wheelCenterY
+                            )
+                            lastWheelHapticBucket[slot] = 0
+                        }
 
                         if (hitZone == ZONE_BUTTON ||
                             hitZone == ZONE_ANALOG_LEFT ||
@@ -1192,7 +1214,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         for (i in 0 until buttons.size) {
             val btn = buttons[i]
             val inside = if (btn.isRound) {
-                val r = btn.rect.width() * 0.5f
+                val r = btn.rect.width() * 0.56f
                 val dx = x - btn.rect.centerX()
                 val dy = y - btn.rect.centerY()
                 (dx * dx + dy * dy) <= (r * r)
@@ -1296,9 +1318,22 @@ class GamepadCanvasView @JvmOverloads constructor(
                 }
             }
             ZONE_STEERING_WHEEL -> {
-                val steerSpan = max(wheelRadius * 0.90f, 1f)
-                leftStickX = ((x - pointerDownX[slot]) / steerSpan).coerceIn(-1f, 1f)
+                leftStickX = LayoutInputOptimizer.computeWheelSteer(
+                    touchX = x,
+                    touchY = y,
+                    downX = pointerDownX[slot],
+                    downY = pointerDownY[slot],
+                    centerX = wheelCenterX,
+                    centerY = wheelCenterY,
+                    wheelRadius = wheelRadius,
+                    anchorAngleRad = wheelAnchorAngleRad[slot]
+                )
                 leftStickY = 0f
+                val steerBucket = (abs(leftStickX) * 3f).toInt()
+                if (!isDown && steerBucket > lastWheelHapticBucket[slot] && steerBucket > 0) {
+                    onHapticTick?.invoke()
+                }
+                lastWheelHapticBucket[slot] = steerBucket
             }
             ZONE_BUTTON -> {
                 val bit = pointerBits[slot]
@@ -1325,7 +1360,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
     private fun computeAnalogTriggerValue(slot: Int, rect: RectF, y: Float, isDown: Boolean): Float {
         if (isTallPedalMode && rect.height() > 1f) {
-            return ((rect.bottom - y) / rect.height()).coerceIn(0.05f, 1.0f)
+            return LayoutInputOptimizer.computeRacingPedal(y, rect.top, rect.bottom)
         }
         if (isDown || !pointerMovedBeyondSlop[slot]) {
             return 1.0f
@@ -1463,45 +1498,20 @@ class GamepadCanvasView @JvmOverloads constructor(
         touchButtonsMask = mask
     }
 
-    private fun applyDeadzoneInto(rawX: Float, rawY: Float, dz: Float) {
-        if (!rawX.isFinite() || !rawY.isFinite()) {
-            normOutX = 0f
-            normOutY = 0f
-            return
-        }
-        val mag = hypot(rawX.toDouble(), rawY.toDouble()).toFloat()
-        if (!mag.isFinite() || mag <= dz || mag <= 1e-6f) {
-            normOutX = 0f
-            normOutY = 0f
-            return
-        }
-        val clampedMag = min(mag, 1f)
-        val scaled = ((clampedMag - dz) / (1f - dz)).coerceIn(0f, 1f)
-        normOutX = (rawX / mag) * scaled
-        normOutY = (rawY / mag) * scaled
-    }
-
     private fun axisDiffers(next: Float, prev: Float): Boolean =
         (next == 0f && prev != 0f) || abs(next - prev) >= AXIS_EMIT_EPSILON
 
     private fun emitStateIfChanged(force: Boolean) {
-        val touchLx: Float
-        val touchLy: Float
-        val touchRx: Float
-        val touchRy: Float
-        if (gyroMode != GyroMode.OFF) {
-            applyDeadzoneInto(leftStickX, leftStickY, deadzone)
-            touchLx = normOutX
-            touchLy = normOutY
-            applyDeadzoneInto(rightStickX, rightStickY, deadzone)
-            touchRx = normOutX
-            touchRy = normOutY
-        } else {
-            touchLx = leftStickX
-            touchLy = leftStickY
-            touchRx = rightStickX
-            touchRy = rightStickY
-        }
+        val (touchLx, touchLy) = LayoutInputOptimizer.buildLayoutAwareAxes(
+            layout = controlLayout,
+            rawLeftX = leftStickX,
+            rawLeftY = leftStickY,
+            dpadDx = dpadDx,
+            dpadDy = dpadDy,
+            hatSwitch = currentHat,
+            deadzone = deadzone
+        )
+        val (touchRx, touchRy) = LayoutInputOptimizer.applyRadialDeadzone(rightStickX, rightStickY, deadzone)
 
         val mergedLeftX = GyroMath.mergeStickAxis(touchLx, extGyroLeftX)
         val mergedRightX = GyroMath.mergeStickAxis(touchRx, extGyroRightX)
@@ -1512,9 +1522,11 @@ class GamepadCanvasView @JvmOverloads constructor(
         if (mergedLeftTrig >= 0.5f) mergedButtons = mergedButtons or (1 shl GamepadButtons.BIT_L2)
         if (mergedRightTrig >= 0.5f) mergedButtons = mergedButtons or (1 shl GamepadButtons.BIT_R2)
 
+        val effectiveHat = LayoutInputOptimizer.resolveEffectiveHat(controlLayout, currentHat, mergedLeftX)
+
         val changed = !hasEmittedOnce ||
             mergedButtons != lastEmittedButtons ||
-            currentHat != lastEmittedHat ||
+            effectiveHat != lastEmittedHat ||
             axisDiffers(mergedLeftX, lastEmittedLeftX) ||
             axisDiffers(touchLy, lastEmittedLeftY) ||
             axisDiffers(mergedRightX, lastEmittedRightX) ||
@@ -1526,7 +1538,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         hasEmittedOnce = true
         lastEmittedButtons = mergedButtons
-        lastEmittedHat = currentHat
+        lastEmittedHat = effectiveHat
         lastEmittedLeftX = mergedLeftX
         lastEmittedLeftY = touchLy
         lastEmittedRightX = mergedRightX
@@ -1537,7 +1549,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         onStateChanged?.invoke(
             GamepadState(
                 buttonsMask = mergedButtons,
-                hatSwitch = currentHat,
+                hatSwitch = effectiveHat,
                 leftX = mergedLeftX,
                 leftY = touchLy,
                 rightX = mergedRightX,

@@ -168,3 +168,61 @@ def test_receiver_external_bt_packets_respect_select_start_desktop_nav_toggle():
     assert (dnav.VK_SPACE, False) in events
     assert backend.reset_count == resets_before + 1
 
+
+def test_winmm_mapper_normalizes_non_65535_driver_axis_bounds():
+    # Some Windows 10/11 Bluetooth HID drivers expose raw 8-bit logical bounds (0..255)
+    # in JOYCAPSW instead of 0..65535; mapping must scale dynamically using caps bounds.
+    pkt = btb.map_winmm_state_to_input_packet(
+        seq=9,
+        x_pos=255,   # max right in 0..255 driver range -> +32767
+        y_pos=127,   # center
+        z_pos=0,     # full left -> -32767
+        r_pos=127,   # center
+        u_pos=255,   # full trigger -> 255
+        v_pos=0,     # released trigger -> 0
+        pov=btb._JOY_POVCENTERED,
+        buttons=0,
+        x_range=(0, 255),
+        y_range=(0, 255),
+        z_range=(0, 255),
+        r_range=(0, 255),
+        u_range=(0, 255),
+        v_range=(0, 255),
+    )
+    assert pkt.lx > 32000
+    assert abs(pkt.ly) < 1500
+    assert pkt.rx < -32000
+    assert pkt.lt == 255
+    assert pkt.rt == 0
+
+
+def test_desktop_navigator_drives_browser_racing_games_with_triggers_and_wasd():
+    events: list[tuple[int, bool]] = []
+    nav = dnav.DesktopNavigator(
+        initially_enabled=True,
+        send_key=lambda vk, is_down: events.append((vk, is_down)),
+    )
+
+    drive_pkt = protocol.InputPacket(
+        version=2, flags=0, seq=10, buttons=0,
+        lx=-24000, ly=0, rx=0, ry=0, lt=0, rt=210,
+    )
+    assert nav.process_packet(drive_pkt) is True
+    assert (dnav.VK_W, True) in events
+    assert (dnav.VK_UP, True) in events
+    assert (dnav.VK_A, True) in events
+    assert (dnav.VK_LEFT, True) in events
+
+    events.clear()
+    brake_pkt = protocol.InputPacket(
+        version=2, flags=0, seq=11, buttons=0,
+        lx=24000, ly=0, rx=0, ry=0, lt=210, rt=0,
+    )
+    assert nav.process_packet(brake_pkt) is True
+    assert (dnav.VK_W, False) in events
+    assert (dnav.VK_S, True) in events
+    assert (dnav.VK_DOWN, True) in events
+    assert (dnav.VK_D, True) in events
+    assert (dnav.VK_RIGHT, True) in events
+
+

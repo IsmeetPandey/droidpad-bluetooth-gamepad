@@ -1,4 +1,4 @@
-# DroidPad v2.8.2 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
+# DroidPad v2.9.0 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -7,28 +7,35 @@
 
 **DroidPad** turns your Android phone into a low-latency, **100% wireless** pro game controller with **zero USB cables** and **no root** required, powered by a **Bluetooth-First + Universal XInput Architecture**:
 
-1. **Bluetooth Classic HID (`BLUETOOTH_HID` — Default & Zero-Wi-Fi):** Zero-driver, zero-Wi-Fi standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Android-to-Android, Windows, Linux, macOS, Steam, and Android TV — with **Zero-Step BT Auto-Pipeline (turn Bluetooth ON once -> auto Step 1/2/3 + auto launch)**, **Live Connection Trace & Copy Inspector**, **125 Hz coalesced BT HID report pacing + 0 ms digital fast-path**, and automatic Bluetooth identity cleanup when you exit or swipe the app away.
-2. **Windows Bluetooth DirectInput -> Xbox 360 XInput Bridge + YouTube/Desktop Nav (`DroidPad-XInput-Bridge-win64.exe`):** Run the lightweight Windows bridge with **zero Wi-Fi setup** to automatically turn your connected Bluetooth HID controller into a native **Xbox 360 (XInput)** gamepad for every PC game (FIFA, GTA, Game Pass), and press **`Select + Start`** together anytime to toggle **YouTube / Browser / Desktop keyboard navigation** (Arrows, Play/Pause `Space`, Fullscreen `F`, Back `Esc`, Enter).
+1. **Bluetooth Classic HID (`BLUETOOTH_HID` — Default & Zero-Wi-Fi):** Zero-driver, zero-Wi-Fi standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Android-to-Android, Windows, Linux, macOS, Steam, and Android TV — with **Zero-Step BT Auto-Pipeline**, **OS-Synced Pro / Racing / Arcade Input Physics**, **Live Connection Trace & Copy Inspector**, and **125 Hz coalesced BT HID report pacing**.
+2. **Windows Bluetooth DirectInput -> Xbox 360 XInput Bridge + Browser Racing / Desktop Nav (`DroidPad-XInput-Bridge-win64.exe`):** Automatically detects DroidPad's Bluetooth HID reports with dynamic Windows axis bounds calibration (`winmm` `JOYCAPSW`) and presents a native **Xbox 360 (XInput + `navigator.getGamepads()` standard)** controller on Windows 10/11. Press **`Select + Start`** together anytime to toggle **Browser Racing (`WASD` + Arrows + Gas/Brake `RT/LT` triggers for games like CrazyGames Crazy Grand Prix) & YouTube/Desktop Nav**.
 3. **Same-Wi-Fi Xbox 360 XInput Bridge (`WIFI_XINPUT`):** Ultra-low-latency UDP option over local Wi-Fi (`20-byte DP` input packets + `6-byte DR` bidirectional dual-motor rumble).
 
 > **Keywords:** `Android Bluetooth HID Gamepad` · `AMOLED Pure Black Gamepad` · `Bluetooth DirectInput to XInput Bridge` · `Virtual Xbox 360 Controller Android` · `Non-Root BluetoothHidDevice Gamepad` · `Gyro Aim Phone Controller`
 
 ---
 
-## Downloads (v2.8.2)
+## Downloads (v2.9.0)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.8.2-release.apk`](release/DroidPad-HID-v2.8.2-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Console-grade OLED UI/UX with glowing 3-step pipeline, 1-tap Trace & Copy diagnostics inspector, cold-boot BT retry & seamless auto-launch. |
-| **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` YouTube/Desktop Navigation. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.0-release.apk`](release/DroidPad-HID-v2.9.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Real functional optimization across Pro, Racing Wheel (`atan2` circular rim steering + responsive tall pedals), and Arcade Fighter (dual Hat + Stick sync). |
+| **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.8.2 (Console UI/UX Overhaul, Live Connection Trace & Cold-Boot Retry)
+## What's New in v2.9.0 (Functional Layout Physics & Windows/Browser OS Sync)
+
+- **Real Circular Racing Steering & Pedal Physics (`LayoutInputOptimizer` + `GamepadCanvasView`):** `RACING_WHEEL` now supports true circular `atan2` rotation around the wheel hub (`±110°` lock, progressive curve, haptic lock notches, `2.5%` micro-deadzone cap), and tall Brake/Gas pedals engage at `>= 52%` on lower/mid thumb presses up to `100%`.
+- **Arcade Dual Hat + Analog Stick Mapping (`ControlLayout.ARCADE_FIGHTER`):** Moving the 8-way arcade stick simultaneously drives standard Hat Switch (`0..7`) AND synced `leftX/leftY`, working across both D-pad fighters and Left-Stick games.
+- **Unified Pro Standard Deadzone (`PRO_STANDARD` + `GamepadActivity`):** Applies radial deadzone consistently before both rendering and transmission (avoiding visual/report mismatch and double deadzone).
+- **Windows Driver Bounds Calibration & Keyboard Browser Drive (`bt_xinput_bridge.py` + `desktop_nav.py`):** Dynamically scales `JOYCAPSW` bounds (`0..255` or `0..65535`) for Windows 10/11 Bluetooth HID drivers, and adds `RT/LT -> W/S + Up/Down`, `Stick -> A/D + Left/Right`, `LB -> Shift`, `RB/A -> Space` inside `Select + Start` mode for keyboard-only web games like CrazyGames *Crazy Grand Prix*.
+
+## Earlier Highlights (`v2.8.2` – `v2.5.0`)
 
 - **Redesigned OLED Console UI/UX (`activity_main.xml` + `MainActivity` + `colors.xml`):** Replaced stacked duplicate text checklists and banners with an integrated **Hero Telemetry Card + Horizontal 3-Step Visual Progress Pipeline (`1 · BT Radio` → `2 · HID Profile` → `3 · Host Link`)**, subtle angular cyan glass-steel depth (`bg_hero_card.xml`), and clean grouped controls.
 - **Built-In Live Connection Trace & 1-Tap Copy (`ConnectionTraceLog` + `Trace` Inspector):** Captures timestamped `BT_STATE`, `PROXY`, `HID_REG` (`nullQos`), `CONN`, `OS_CONN`, and `TIMEOUT` events inside `HidGamepadService`; tap **`Trace`** right in the Hero header (or inside Advanced) to inspect live diagnostics and copy to clipboard in one tap.

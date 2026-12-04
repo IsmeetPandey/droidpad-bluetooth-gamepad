@@ -31,8 +31,13 @@ VK_LEFT = 0x25
 VK_UP = 0x26
 VK_RIGHT = 0x27
 VK_DOWN = 0x28
+VK_A = 0x41
+VK_D = 0x44
 VK_F = 0x46
 VK_M = 0x4D
+VK_S = 0x53
+VK_W = 0x57
+VK_LSHIFT = 0xA0
 VK_VOLUME_MUTE = 0xAD
 VK_MEDIA_PLAY_PAUSE = 0xB3
 
@@ -131,8 +136,10 @@ class DesktopNavigator:
                 self.release_all()
             return False
 
-        up = ((packet.buttons & XUSB_DPAD_UP) != 0) or packet.ly > self.STICK_THRESHOLD
-        down = ((packet.buttons & XUSB_DPAD_DOWN) != 0) or packet.ly < -self.STICK_THRESHOLD
+        gas_trigger = packet.rt >= 45
+        brake_trigger = packet.lt >= 45
+        up = ((packet.buttons & XUSB_DPAD_UP) != 0) or packet.ly > self.STICK_THRESHOLD or gas_trigger
+        down = ((packet.buttons & XUSB_DPAD_DOWN) != 0) or packet.ly < -self.STICK_THRESHOLD or brake_trigger
         left = ((packet.buttons & XUSB_DPAD_LEFT) != 0) or packet.lx < -self.STICK_THRESHOLD
         right = ((packet.buttons & XUSB_DPAD_RIGHT) != 0) or packet.lx > self.STICK_THRESHOLD
 
@@ -140,7 +147,12 @@ class DesktopNavigator:
         self._sync_vk(VK_DOWN, down)
         self._sync_vk(VK_LEFT, left)
         self._sync_vk(VK_RIGHT, right)
-        self._sync_vk(VK_SPACE, (packet.buttons & XUSB_A) != 0)
+        self._sync_vk(VK_W, up)
+        self._sync_vk(VK_S, down)
+        self._sync_vk(VK_A, left)
+        self._sync_vk(VK_D, right)
+        self._sync_vk(VK_SPACE, ((packet.buttons & XUSB_A) != 0) or ((packet.buttons & XUSB_RB) != 0))
+        self._sync_vk(VK_LSHIFT, (packet.buttons & XUSB_LB) != 0)
         self._sync_vk(VK_ESCAPE, (packet.buttons & XUSB_B) != 0)
         self._sync_vk(VK_F, (packet.buttons & XUSB_X) != 0)
         self._sync_vk(VK_RETURN, (packet.buttons & XUSB_Y) != 0)

@@ -27,6 +27,12 @@ class WinmmDeviceCaps:
     num_buttons: int
     num_axes: int
     has_pov: bool
+    x_range: tuple[int, int] = (0, 65535)
+    y_range: tuple[int, int] = (0, 65535)
+    z_range: tuple[int, int] = (0, 65535)
+    r_range: tuple[int, int] = (0, 65535)
+    u_range: tuple[int, int] = (0, 65535)
+    v_range: tuple[int, int] = (0, 65535)
 
 
 def is_eligible_droidpad_bt_device(caps: WinmmDeviceCaps) -> bool:
@@ -41,22 +47,32 @@ def is_eligible_droidpad_bt_device(caps: WinmmDeviceCaps) -> bool:
     return caps.num_buttons >= 14 and caps.num_axes >= 4 and caps.has_pov
 
 
-def _winmm_axis_to_xinput_x(raw_u16: int) -> int:
-    clamped = max(0, min(65535, int(raw_u16)))
-    norm = (clamped - 32767.5) / 32767.5
+def _normalize_axis_bounds(raw_val: int, axis_range: tuple[int, int]) -> float:
+    lo, hi = int(axis_range[0]), int(axis_range[1])
+    if hi <= lo:
+        lo, hi = 0, 65535
+    clamped = max(lo, min(hi, int(raw_val)))
+    return ((clamped - lo) / float(hi - lo)) * 2.0 - 1.0
+
+
+def _winmm_axis_to_xinput_x(raw_u16: int, axis_range: tuple[int, int] = (0, 65535)) -> int:
+    norm = _normalize_axis_bounds(raw_u16, axis_range)
     val = int(round(norm * 32767))
     if abs(val) < 1200:
         return 0
     return max(-32767, min(32767, val))
 
 
-def _winmm_axis_to_xinput_y(raw_u16: int) -> int:
-    return -_winmm_axis_to_xinput_x(raw_u16)
+def _winmm_axis_to_xinput_y(raw_u16: int, axis_range: tuple[int, int] = (0, 65535)) -> int:
+    return -_winmm_axis_to_xinput_x(raw_u16, axis_range)
 
 
-def _winmm_trigger_to_byte(raw_u16: int) -> int:
-    clamped = max(0, min(65535, int(raw_u16)))
-    val = int(round((clamped / 65535.0) * 255.0))
+def _winmm_trigger_to_byte(raw_u16: int, axis_range: tuple[int, int] = (0, 65535)) -> int:
+    lo, hi = int(axis_range[0]), int(axis_range[1])
+    if hi <= lo:
+        lo, hi = 0, 65535
+    clamped = max(lo, min(hi, int(raw_u16)))
+    val = int(round(((clamped - lo) / float(hi - lo)) * 255.0))
     return max(0, min(255, val))
 
 
@@ -87,6 +103,12 @@ def map_winmm_state_to_input_packet(
     v_pos: int,
     pov: int,
     buttons: int,
+    x_range: tuple[int, int] = (0, 65535),
+    y_range: tuple[int, int] = (0, 65535),
+    z_range: tuple[int, int] = (0, 65535),
+    r_range: tuple[int, int] = (0, 65535),
+    u_range: tuple[int, int] = (0, 65535),
+    v_range: tuple[int, int] = (0, 65535),
 ) -> InputPacket:
     """
     Convert Windows `winmm.joyGetPosEx` state from DroidPad's 9-byte Bluetooth HID
@@ -121,12 +143,12 @@ def map_winmm_state_to_input_packet(
         flags=FLAG_INPUT,
         seq=seq,
         buttons=xusb,
-        lx=_winmm_axis_to_xinput_x(x_pos),
-        ly=_winmm_axis_to_xinput_y(y_pos),
-        rx=_winmm_axis_to_xinput_x(z_pos),
-        ry=_winmm_axis_to_xinput_y(r_pos),
-        lt=_winmm_trigger_to_byte(u_pos),
-        rt=_winmm_trigger_to_byte(v_pos),
+        lx=_winmm_axis_to_xinput_x(x_pos, x_range),
+        ly=_winmm_axis_to_xinput_y(y_pos, y_range),
+        rx=_winmm_axis_to_xinput_x(z_pos, z_range),
+        ry=_winmm_axis_to_xinput_y(r_pos, r_range),
+        lt=_winmm_trigger_to_byte(u_pos, u_range),
+        rt=_winmm_trigger_to_byte(v_pos, v_range),
     )
 
 
@@ -231,6 +253,12 @@ class WinmmBluetoothBridge:
                         num_buttons=int(caps_struct.wNumButtons),
                         num_axes=int(caps_struct.wNumAxes),
                         has_pov=(int(caps_struct.wCaps) & _JOYCAPS_HASPOV) != 0,
+                        x_range=(int(caps_struct.wXmin), int(caps_struct.wXmax)),
+                        y_range=(int(caps_struct.wYmin), int(caps_struct.wYmax)),
+                        z_range=(int(caps_struct.wZmin), int(caps_struct.wZmax)),
+                        r_range=(int(caps_struct.wRmin), int(caps_struct.wRmax)),
+                        u_range=(int(caps_struct.wUmin), int(caps_struct.wUmax)),
+                        v_range=(int(caps_struct.wVmin), int(caps_struct.wVmax)),
                     )
                     if not is_eligible_droidpad_bt_device(candidate):
                         continue
@@ -261,6 +289,12 @@ class WinmmBluetoothBridge:
                 v_pos=int(info.dwVpos),
                 pov=int(info.dwPOV),
                 buttons=int(info.dwButtons),
+                x_range=active_caps.x_range,
+                y_range=active_caps.y_range,
+                z_range=active_caps.z_range,
+                r_range=active_caps.r_range,
+                u_range=active_caps.u_range,
+                v_range=active_caps.v_range,
             )
             seq += 1
             self._on_packet(pkt)

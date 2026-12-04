@@ -129,12 +129,7 @@ class GamepadActivity : Activity(), SensorEventListener {
             setGyroMode(prefs.gyroMode)
 
             onStateChanged = { state ->
-                val effectiveDeadzone = if (prefs.gyroMode != GyroMode.OFF) {
-                    0f
-                } else {
-                    prefs.deadzoneFraction()
-                }
-                hidService?.sendGamepadState(state, effectiveDeadzone)
+                hidService?.sendGamepadState(state, 0f)
             }
             onHapticTick = {
                 if (prefs.hapticsEnabled) triggerHapticTick()
