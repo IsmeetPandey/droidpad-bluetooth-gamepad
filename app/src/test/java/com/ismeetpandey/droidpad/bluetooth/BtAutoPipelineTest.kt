@@ -1,0 +1,129 @@
+package com.ismeetpandey.droidpad.bluetooth
+
+import com.ismeetpandey.droidpad.hid.TransportMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class BtAutoPipelineTest {
+
+    @Test
+    fun resolvesSavedTargetOnlyWhenBondedAndNotSuppressed() {
+        assertNull(
+            BtAutoPipeline.resolveTargetAddress(
+                suppressAutoReconnect = true,
+                pendingReconnectAddress = "AA:BB:CC:DD:EE:FF",
+                pendingIdentityAddress = "11:22:33:44:55:66",
+                desiredAutoBtAddress = "AA:BB:CC:DD:EE:FF",
+                bondedAddresses = setOf("AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66")
+            )
+        )
+        // Before BT finishes bonding/enabling, empty bonded set -> null (keep desired address stored!)
+        assertNull(
+            BtAutoPipeline.resolveTargetAddress(
+                suppressAutoReconnect = false,
+                pendingReconnectAddress = null,
+                pendingIdentityAddress = null,
+                desiredAutoBtAddress = "AA:BB:CC:DD:EE:FF",
+                bondedAddresses = emptySet()
+            )
+        )
+        assertEquals(
+            "AA:BB:CC:DD:EE:FF",
+            BtAutoPipeline.resolveTargetAddress(
+                suppressAutoReconnect = false,
+                pendingReconnectAddress = null,
+                pendingIdentityAddress = null,
+                desiredAutoBtAddress = "AA:BB:CC:DD:EE:FF",
+                bondedAddresses = setOf("AA:BB:CC:DD:EE:FF")
+            )
+        )
+    }
+
+    @Test
+    fun nextActionDrivesEndToEndFlowAfterTurningOnBluetooth() {
+        // 1. BT is off -> request enabling BT
+        assertEquals(
+            AutoNextStep.ENABLE_BLUETOOTH,
+            BtAutoPipeline.nextAction(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.BT_DISABLED,
+                guideHealth = BtIdentityHealth.BT_OFF,
+                discoverableReady = false,
+                hasBondedSavedTarget = true,
+                autoDiscoverableArmed = true
+            )
+        )
+
+        // 2. BT just turned ON, HID still registering -> wait
+        assertEquals(
+            AutoNextStep.WAIT_HID_READY,
+            BtAutoPipeline.nextAction(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.REGISTERING,
+                guideHealth = BtIdentityHealth.APPLYING,
+                discoverableReady = false,
+                hasBondedSavedTarget = true,
+                autoDiscoverableArmed = true
+            )
+        )
+
+        // 3. Step 2 needs cycle -> cycle BT
+        assertEquals(
+            AutoNextStep.CYCLE_BLUETOOTH,
+            BtAutoPipeline.nextAction(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.NEEDS_BT_CYCLE,
+                discoverableReady = false,
+                hasBondedSavedTarget = true,
+                autoDiscoverableArmed = true
+            )
+        )
+
+        // 4. Step 2 ready + bonded saved host -> auto connect (no Discoverable popup!)
+        assertEquals(
+            AutoNextStep.AUTO_CONNECT_HOST,
+            BtAutoPipeline.nextAction(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                discoverableReady = true,
+                hasBondedSavedTarget = true,
+                autoDiscoverableArmed = true
+            )
+        )
+
+        // 5. Step 2 ready + no bonded host + armed from user BT turn-on -> auto discoverable
+        assertEquals(
+            AutoNextStep.AUTO_DISCOVERABLE,
+            BtAutoPipeline.nextAction(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                discoverableReady = true,
+                hasBondedSavedTarget = false,
+                autoDiscoverableArmed = true
+            )
+        )
+
+        // 6. Connected -> launch controller
+        assertEquals(
+            AutoNextStep.LAUNCH_GAMEPAD,
+            BtAutoPipeline.nextAction(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.CONNECTED,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                discoverableReady = true,
+                hasBondedSavedTarget = true,
+                autoDiscoverableArmed = false
+            )
+        )
+    }
+}

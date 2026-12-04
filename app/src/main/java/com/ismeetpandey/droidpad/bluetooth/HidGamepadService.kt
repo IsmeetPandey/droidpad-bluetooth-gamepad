@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -79,6 +80,9 @@ class HidGamepadService : Service() {
         private const val CONNECT_TIMEOUT_MS = 6500L
         private const val REREGISTER_TIMEOUT_MS = 1800L
         private const val ASYNC_RENAME_VERIFY_DELAY_MS = 1200L
+        private const val FRESH_BT_BOOT_WINDOW_MS = 3200L
+        private const val PROXY_RETRY_DELAY_MS = 500L
+        private const val MAX_PROXY_RETRIES = 3
         private const val MAX_REGISTER_RETRIES = 4
     }
 
@@ -142,11 +146,14 @@ class HidGamepadService : Service() {
     private var registeredProfile: ControllerProfile? = null
     private var pendingReconnectAddress: String? = null
     private var pendingAutoBtAddress: String? = null
+    @Volatile
+    private var desiredAutoBtAddress: String? = null
     private var pendingProxyTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingRegisterTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingConnectTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingReregisterTimeoutFuture: ScheduledFuture<*>? = null
     private var pendingRenameVerifyFuture: ScheduledFuture<*>? = null
+    private var proxyRetryCount = 0
     private var registerRetryCount = 0
     private var useNullOutQos = true
     private var isReceiverRegistered = false
@@ -154,6 +161,7 @@ class HidGamepadService : Service() {
     private var isBtNameSpoofed = false
     private var lastKnownBtEnabled = false
     private var pendingFreshBtCycleOrBoot = false
+    private var freshBtBootUntilElapsedMs: Long = 0L
     private var isTaskRemovedTearDown = false
 
     @Volatile
@@ -271,11 +279,19 @@ class HidGamepadService : Service() {
                     val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                     if (state == BluetoothAdapter.STATE_OFF && pendingAutoReEnableAfterOff) {
                         pendingAutoReEnableAfterOff = false
+                        synchronized(stateLock) {
+                            freshBtBootUntilElapsedMs = SystemClock.elapsedRealtime() + FRESH_BT_BOOT_WINDOW_MS
+                        }
                         mainHandler.postDelayed({
                             if (!isDestroyed) {
                                 tryAutoEnableBluetooth()
                             }
                         }, 280L)
+                    } else if (state == BluetoothAdapter.STATE_ON) {
+                        synchronized(stateLock) {
+                            pendingFreshBtCycleOrBoot = true
+                            freshBtBootUntilElapsedMs = SystemClock.elapsedRealtime() + FRESH_BT_BOOT_WINDOW_MS
+                        }
                     }
                     refreshEnvironmentAndRegister()
                 }
@@ -302,6 +318,7 @@ class HidGamepadService : Service() {
             synchronized(stateLock) {
                 cancelPendingProxyTimeoutLocked()
                 isProxyRequestInFlight = false
+                proxyRetryCount = 0
                 registerRetryCount = 0
                 hidProxy = proxy as BluetoothHidDevice
             }
@@ -389,7 +406,9 @@ class HidGamepadService : Service() {
                     } else {
                         cancelPendingReregisterTimeoutLocked()
                         stateMachine.onAppRegistered(true)
-                        val observedName = currentAdapterName ?: safeGetAdapterName(adapter)
+                        val observedName = safeGetAdapterName(adapter) ?: currentAdapterName
+                        currentAdapterName = observedName
+                        isBtNameSpoofed = ControllerProfile.isSpoofedBtName(observedName)
                         val identityHealth = btIdentityMonitor.onEnvironmentUpdated(
                             btEnabled = true,
                             hasPermission = true,
@@ -409,6 +428,7 @@ class HidGamepadService : Service() {
                             activeDevice = resolvedPlugged
                             pendingReconnectAddress = null
                             pendingAutoBtAddress = null
+                            desiredAutoBtAddress = null
                             btConsecutiveSendFailures.set(0)
                             if (::prefs.isInitialized && !resolvedPlugged.address.isNullOrBlank()) {
                                 prefs.lastBtAddress = resolvedPlugged.address
@@ -419,28 +439,10 @@ class HidGamepadService : Service() {
                                 resolvedPlugged.address,
                                 connected = true
                             )
-                        } else if (pendingReconnectAddress != null) {
-                            reconnectAddr = pendingReconnectAddress
-                            pendingReconnectAddress = null
+                        } else if (isAutoBtReconnectAllowedLocked()) {
+                            reconnectAddr = resolveAutoReconnectAfterVerifiedLocked()
+                        } else if (pendingAutoBtAddress != null && suppressAutoReconnect) {
                             pendingAutoBtAddress = null
-                            btIdentityMonitor.consumePendingReconnectIfReady(true)
-                        } else if (pendingAutoBtAddress != null) {
-                            if (suppressAutoReconnect) {
-                                pendingAutoBtAddress = null
-                            } else if (isAutoBtReconnectAllowedLocked()) {
-                                if (transportMode == TransportMode.BLUETOOTH_HID) {
-                                    reconnectAddr = pendingAutoBtAddress
-                                }
-                                pendingAutoBtAddress = null
-                                btIdentityMonitor.consumePendingReconnectIfReady(true)
-                            }
-                        } else {
-                            val cycleReconnect = btIdentityMonitor.consumePendingReconnectIfReady(
-                                stateMachine.state == HidConnectionState.READY && !suppressAutoReconnect
-                            )
-                            if (cycleReconnect != null && transportMode == TransportMode.BLUETOOTH_HID) {
-                                reconnectAddr = cycleReconnect
-                            }
                         }
                     }
                 } else {
@@ -543,6 +545,9 @@ class HidGamepadService : Service() {
                                 cancelPendingConnectTimeoutLocked()
                                 hasDispatchedBtOnce = false
                                 activeDevice = device
+                                pendingReconnectAddress = null
+                                pendingAutoBtAddress = null
+                                desiredAutoBtAddress = null
                                 btConsecutiveSendFailures.set(0)
                                 if (::prefs.isInitialized && !devAddr.isNullOrBlank()) {
                                     prefs.lastBtAddress = devAddr
@@ -895,6 +900,8 @@ class HidGamepadService : Service() {
         isTaskRemovedTearDown = true
         synchronized(stateLock) {
             pendingAutoBtAddress = null
+            desiredAutoBtAddress = null
+            proxyRetryCount = 0
             cancelPendingProxyTimeoutLocked()
             cancelPendingRegisterTimeoutLocked()
             cancelPendingReregisterTimeoutLocked()
@@ -1297,6 +1304,8 @@ class HidGamepadService : Service() {
         synchronized(stateLock) {
             pendingReconnectAddress = null
             pendingAutoBtAddress = null
+            desiredAutoBtAddress = null
+            proxyRetryCount = 0
             cancelPendingReregisterTimeoutLocked()
             cancelPendingConnectTimeoutLocked()
             cancelPendingRenameVerifyLocked()
@@ -1481,7 +1490,7 @@ class HidGamepadService : Service() {
                 }
             }
         } else {
-            if (lastBtAddress.isNullOrBlank() || findBondedDevice(lastBtAddress) == null) return
+            if (lastBtAddress.isNullOrBlank()) return
             var connectNow = false
             synchronized(stateLock) {
                 if (!suppressAutoReconnect &&
@@ -1489,22 +1498,16 @@ class HidGamepadService : Service() {
                     stateMachine.state != HidConnectionState.CONNECTED &&
                     stateMachine.state != HidConnectionState.CONNECTING
                 ) {
-                    when (stateMachine.state) {
-                        HidConnectionState.READY -> {
-                            if (isAutoBtReconnectAllowedLocked()) {
-                                pendingAutoBtAddress = null
-                                connectNow = true
-                            } else if (btIdentityMonitor.health == BtIdentityHealth.APPLYING ||
-                                btIdentityMonitor.health == BtIdentityHealth.NEEDS_BT_CYCLE ||
-                                btIdentityMonitor.health == BtIdentityHealth.AWAITING_BT_ON
-                            ) {
-                                pendingAutoBtAddress = lastBtAddress
-                            }
-                        }
-                        HidConnectionState.REGISTERING -> {
-                            pendingAutoBtAddress = lastBtAddress
-                        }
-                        else -> Unit
+                    desiredAutoBtAddress = lastBtAddress
+                    pendingAutoBtAddress = lastBtAddress
+                    if (stateMachine.state == HidConnectionState.READY &&
+                        isAutoBtReconnectAllowedLocked() &&
+                        findBondedDevice(lastBtAddress) != null
+                    ) {
+                        pendingAutoBtAddress = null
+                        desiredAutoBtAddress = null
+                        btIdentityMonitor.consumePendingReconnectIfReady(true)
+                        connectNow = true
                     }
                 }
             }
@@ -1531,9 +1534,11 @@ class HidGamepadService : Service() {
             if (!enabled) {
                 lastKnownBtEnabled = false
                 pendingFreshBtCycleOrBoot = true
+                freshBtBootUntilElapsedMs = 0L
             } else if (!lastKnownBtEnabled) {
                 lastKnownBtEnabled = true
                 pendingFreshBtCycleOrBoot = true
+                freshBtBootUntilElapsedMs = SystemClock.elapsedRealtime() + FRESH_BT_BOOT_WINDOW_MS
             }
             evaluated = stateMachine.evaluateEnvironment(supported, enabled, hasPerm)
             if (evaluated == HidConnectionState.UNSUPPORTED ||
@@ -1543,15 +1548,19 @@ class HidGamepadService : Service() {
                 proxyToClose = hidProxy
                 hidProxy = null
                 isProxyRequestInFlight = false
+                proxyRetryCount = 0
                 activeDevice = null
                 isAppRegistered = false
                 isRegistering = false
                 pendingReregister = false
+                cancelPendingProxyTimeoutLocked()
+                cancelPendingRegisterTimeoutLocked()
+                cancelPendingConnectTimeoutLocked()
                 cancelPendingReregisterTimeoutLocked()
                 cancelPendingRenameVerifyLocked()
                 registeredProfile = null
                 pendingReconnectAddress = null
-                pendingAutoBtAddress = null
+                pendingAutoBtAddress = desiredAutoBtAddress
                 currentAdapterName = null
                 isBtNameSpoofed = false
                 resetLastReportBuffer()
@@ -1792,6 +1801,7 @@ class HidGamepadService : Service() {
             }
 
             if (target == null) {
+                desiredAutoBtAddress = null
                 if (::prefs.isInitialized && prefs.lastBtAddress == address) {
                     prefs.lastBtAddress = null
                 }
@@ -1873,6 +1883,7 @@ class HidGamepadService : Service() {
         suppressAutoReconnect = true
         synchronized(stateLock) {
             pendingAutoBtAddress = null
+            desiredAutoBtAddress = null
         }
         runOnBtExecutor { disconnectCurrentDeviceOnBtExecutor() }
     }
@@ -1887,6 +1898,7 @@ class HidGamepadService : Service() {
 
         synchronized(stateLock) {
             pendingAutoBtAddress = null
+            desiredAutoBtAddress = null
             cancelPendingConnectTimeoutLocked()
             proxy = hidProxy
             val connectingAddr = if (stateMachine.state == HidConnectionState.CONNECTING) {
@@ -2169,6 +2181,7 @@ class HidGamepadService : Service() {
                     activeDevice = osConnected
                     pendingReconnectAddress = null
                     pendingAutoBtAddress = null
+                    desiredAutoBtAddress = null
                     btConsecutiveSendFailures.set(0)
                     if (::prefs.isInitialized && !osConnected.address.isNullOrBlank()) {
                         prefs.lastBtAddress = osConnected.address
@@ -2190,6 +2203,7 @@ class HidGamepadService : Service() {
         }
 
         if (isReg && smState == HidConnectionState.REGISTERING) {
+            var reconnectAddr: String? = null
             val promoted = synchronized(stateLock) {
                 val next = HidStateMachine.reconcileSnapshotState(
                     currentState = stateMachine.state,
@@ -2198,6 +2212,9 @@ class HidGamepadService : Service() {
                 )
                 if (next == HidConnectionState.READY && stateMachine.state == HidConnectionState.REGISTERING) {
                     stateMachine.onAppRegistered(true)
+                    if (isAutoBtReconnectAllowedLocked()) {
+                        reconnectAddr = resolveAutoReconnectAfterVerifiedLocked()
+                    }
                     true
                 } else {
                     false
@@ -2206,6 +2223,7 @@ class HidGamepadService : Service() {
             if (promoted) {
                 notifyListeners()
                 updateNotification()
+                reconnectAddr?.let { connectDeviceOnBtExecutor(it) }
             }
             return
         }
@@ -2265,13 +2283,32 @@ class HidGamepadService : Service() {
             false
         }
         if (!requested) {
+            var shouldRetryDelayed = false
             synchronized(stateLock) {
                 cancelPendingProxyTimeoutLocked()
                 isProxyRequestInFlight = false
-                stateMachine.onError("Bluetooth HID profile unavailable on this device")
+                if (isAdapterEnabledSafely(adapter) &&
+                    hasRequiredBluetoothPermissions() &&
+                    proxyRetryCount < MAX_PROXY_RETRIES
+                ) {
+                    proxyRetryCount += 1
+                    shouldRetryDelayed = true
+                } else {
+                    stateMachine.onError("Bluetooth HID profile unavailable on this device")
+                }
             }
-            notifyListeners()
-            updateNotification()
+            if (shouldRetryDelayed) {
+                try {
+                    btExecutor.schedule({
+                        if (!isDestroyed) refreshEnvironmentAndRegister()
+                    }, PROXY_RETRY_DELAY_MS, TimeUnit.MILLISECONDS)
+                } catch (_: RejectedExecutionException) {
+                    refreshEnvironmentAndRegister()
+                }
+            } else {
+                notifyListeners()
+                updateNotification()
+            }
         }
     }
 
@@ -2597,6 +2634,8 @@ class HidGamepadService : Service() {
             )
             if (nextHealth == BtIdentityHealth.VERIFIED_CONTROLLER) {
                 prefs.lastVerifiedBtSpoofName = targetName
+            }
+            if (isAutoBtReconnectAllowedLocked()) {
                 reconnectAfterReady = resolveAutoReconnectAfterVerifiedLocked()
             }
             val diff = currentAdapterName != effectiveName ||
@@ -2627,13 +2666,14 @@ class HidGamepadService : Service() {
         synchronized(stateLock) {
             mode = transportMode
             profile = desiredProfile
-            wasRadioAlreadyOn = !pendingFreshBtCycleOrBoot
+            wasRadioAlreadyOn = !isWithinFreshBtBootWindowLocked()
             pendingFreshBtCycleOrBoot = false
             activeOrLast = activeDevice?.address
                 ?: stateMachine.connectedDeviceAddress
                 ?: prefs.lastBtAddress
         }
         if (mode != TransportMode.BLUETOOTH_HID || !spoofControllerNameEnabled) {
+            var reconnectAfterReady: String? = null
             synchronized(stateLock) {
                 btIdentityMonitor.onEnvironmentUpdated(
                     btEnabled = btEnabled,
@@ -2644,8 +2684,12 @@ class HidGamepadService : Service() {
                     observedName = currentAdapterName,
                     isAppRegistered = isAppRegistered
                 )
+                if (mode == TransportMode.BLUETOOTH_HID && isAutoBtReconnectAllowedLocked()) {
+                    reconnectAfterReady = resolveAutoReconnectAfterVerifiedLocked()
+                }
             }
             refreshTrackedAdapterNameOnBtExecutor()
+            reconnectAfterReady?.let { connectDeviceOnBtExecutor(it) }
             return
         }
         if (adapter == null || !hasPerm || !btEnabled) {
@@ -2729,6 +2773,8 @@ class HidGamepadService : Service() {
             )
             if (nextHealth == BtIdentityHealth.VERIFIED_CONTROLLER) {
                 prefs.lastVerifiedBtSpoofName = targetName
+            }
+            if (isAutoBtReconnectAllowedLocked()) {
                 reconnectAfterReady = resolveAutoReconnectAfterVerifiedLocked()
             }
             val diff = currentAdapterName != actualName ||
@@ -2946,11 +2992,24 @@ class HidGamepadService : Service() {
         pendingReregisterTimeoutFuture = null
     }
 
+    private fun isWithinFreshBtBootWindowLocked(): Boolean =
+        pendingFreshBtCycleOrBoot || SystemClock.elapsedRealtime() < freshBtBootUntilElapsedMs
+
+    private fun bondedAddressesLocked(): Set<String> {
+        if (!hasBluetoothConnectPermission()) return emptySet()
+        return try {
+            bluetoothAdapter?.bondedDevices?.mapNotNull { it.address }?.toSet() ?: emptySet()
+        } catch (_: SecurityException) {
+            emptySet()
+        }
+    }
+
     private fun isAutoBtReconnectAllowedLocked(): Boolean {
         if (suppressAutoReconnect) return false
         if (transportMode != TransportMode.BLUETOOTH_HID) return false
         if (!spoofControllerNameEnabled) return true
-        return btIdentityMonitor.health == BtIdentityHealth.VERIFIED_CONTROLLER
+        return btIdentityMonitor.health == BtIdentityHealth.VERIFIED_CONTROLLER ||
+            btIdentityMonitor.health == BtIdentityHealth.OEM_RENAME_BLOCKED
     }
 
     private fun resolveAutoReconnectAfterVerifiedLocked(): String? {
@@ -2960,13 +3019,20 @@ class HidGamepadService : Service() {
         ) {
             return null
         }
-        val autoAddr = pendingAutoBtAddress
-        if (autoAddr != null) {
+        val identityAddr = btIdentityMonitor.consumePendingReconnectIfReady(true)
+        val chosen = BtAutoPipeline.resolveTargetAddress(
+            suppressAutoReconnect = suppressAutoReconnect,
+            pendingReconnectAddress = pendingReconnectAddress,
+            pendingIdentityAddress = identityAddr,
+            desiredAutoBtAddress = desiredAutoBtAddress,
+            bondedAddresses = bondedAddressesLocked()
+        )
+        if (chosen != null) {
+            pendingReconnectAddress = null
             pendingAutoBtAddress = null
-            btIdentityMonitor.consumePendingReconnectIfReady(true)
-            return autoAddr
+            desiredAutoBtAddress = null
         }
-        return btIdentityMonitor.consumePendingReconnectIfReady(true)
+        return chosen
     }
 
     private fun schedulePendingRenameVerifyLocked(
@@ -3022,6 +3088,8 @@ class HidGamepadService : Service() {
                     )
                     if (nextHealth == BtIdentityHealth.VERIFIED_CONTROLLER) {
                         prefs.lastVerifiedBtSpoofName = expectedName
+                    }
+                    if (isAutoBtReconnectAllowedLocked()) {
                         reconnectAfterReady = resolveAutoReconnectAfterVerifiedLocked()
                     }
                     shouldNotify = currentAdapterName != observed ||

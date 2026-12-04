@@ -28,6 +28,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.ismeetpandey.droidpad.bluetooth.AutoNextStep
+import com.ismeetpandey.droidpad.bluetooth.BtAutoPipeline
 import com.ismeetpandey.droidpad.bluetooth.BtIdentityHealth
 import com.ismeetpandey.droidpad.bluetooth.HidConnectionState
 import com.ismeetpandey.droidpad.bluetooth.HidGamepadService
@@ -150,6 +152,9 @@ class MainActivity : Activity() {
     private var allowInitialBtAutoReconnect = true
     private var hasAttemptedAutoEnableBt = false
     private var pendingLaunchOnConnect = false
+    private var autoDiscoverableArmed = false
+    private var hasAutoRequestedDiscoverableThisTurnOn = false
+    private var wasBtDisabledInUi = false
     private var lastRenderedWifiSignature: String? = null
     private var lastRenderedBtSignature: String? = null
     private var lastSnapshot: HidServiceSnapshot? = null
@@ -184,10 +189,13 @@ class MainActivity : Activity() {
                 )
                 if (!hasAttemptedAutoEnableBt &&
                     prefs.transportMode == TransportMode.BLUETOOTH_HID &&
-                    svc.getSnapshot().state == HidConnectionState.BT_DISABLED
+                    svc.getSnapshot().state == HidConnectionState.BT_DISABLED &&
+                    missingBluetoothPermissions().isEmpty()
                 ) {
                     hasAttemptedAutoEnableBt = true
-                    if (!svc.tryAutoEnableBluetooth() && isActivityResumed) {
+                    if (!intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+                        triggerEnableBluetooth()
+                    } else if (!svc.tryAutoEnableBluetooth() && isActivityResumed) {
                         requestEnableBluetooth()
                     }
                 }
@@ -299,7 +307,6 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         isActivityResumed = false
-        pendingLaunchOnConnect = false
         hidService?.stopWifiDiscovery()
         super.onPause()
     }
@@ -310,6 +317,8 @@ class MainActivity : Activity() {
         unregisterSnapshotListener()
         hidService?.stopWifiDiscovery()
         if (!isChangingConfigurations && !isLaunchingGamepad && !isLaunchingSystemBtFlow) {
+            pendingLaunchOnConnect = false
+            autoDiscoverableArmed = false
             hidService?.stopForegroundNotificationIfIdle()
         }
         super.onStop()
@@ -337,6 +346,16 @@ class MainActivity : Activity() {
             updatePermissionCardVisibility()
             startHidForegroundServiceIfPermitted()
             hidService?.refreshEnvironmentAndRegister()
+            if (missingBluetoothPermissions().isEmpty() && prefs.transportMode == TransportMode.BLUETOOTH_HID) {
+                armAutoBtPipeline()
+                val snapNow = hidService?.getSnapshot()
+                if (snapNow?.state == HidConnectionState.BT_DISABLED ||
+                    snapNow?.state == HidConnectionState.PERMISSION_REQUIRED
+                ) {
+                    hasAttemptedAutoEnableBt = true
+                    triggerEnableBluetooth()
+                }
+            }
             updateLaunchGateAndChecklist(lastSnapshot ?: hidService?.getSnapshot())
         }
     }
@@ -712,6 +731,7 @@ class MainActivity : Activity() {
         updateTransportHostCardVisibility(mode)
         hidService?.setTransportMode(mode)
         if (mode == TransportMode.WIFI_XINPUT) {
+            autoDiscoverableArmed = false
             hidService?.startWifiDiscovery()
         } else {
             hidService?.stopWifiDiscovery()
@@ -1317,6 +1337,43 @@ class MainActivity : Activity() {
         renderPairedBtDevices(snap)
         renderBtBroadcastBadge(snap)
 
+        if (!isWifi) {
+            val isBtOff = snap.state == HidConnectionState.BT_DISABLED ||
+                guideHealth == BtIdentityHealth.BT_OFF
+            if (isBtOff) {
+                wasBtDisabledInUi = true
+                hasAutoRequestedDiscoverableThisTurnOn = false
+            } else if (wasBtDisabledInUi) {
+                wasBtDisabledInUi = false
+                hasAutoRequestedDiscoverableThisTurnOn = false
+                if (!intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+                    hidService?.autoConnectIfNeeded(
+                        lastBtAddress = prefs.lastBtAddress,
+                        lastWifiIp = prefs.lastWifiIp,
+                        lastWifiPort = prefs.lastWifiPort,
+                        lastWifiName = prefs.lastWifiName
+                    )
+                }
+            }
+        }
+
+        val savedBtAddr = prefs.lastBtAddress
+        val hasBondedSavedTarget = !savedBtAddr.isNullOrBlank() &&
+            snap.pairedDevices.any { it.address == savedBtAddr }
+        val nextStep = if (isWifi) {
+            AutoNextStep.NONE
+        } else {
+            BtAutoPipeline.nextAction(
+                transportMode = snap.transportMode,
+                hasPermissions = missingBluetoothPermissions().isEmpty(),
+                hidState = snap.state,
+                guideHealth = guideHealth,
+                discoverableReady = isDiscoverableReady(snap),
+                hasBondedSavedTarget = hasBondedSavedTarget,
+                autoDiscoverableArmed = autoDiscoverableArmed
+            )
+        }
+
         val shouldAutoLaunch = (
             pendingLaunchOnConnect ||
                 (prefs.instantLaunchEnabled && !intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false))
@@ -1326,7 +1383,21 @@ class MainActivity : Activity() {
             LaunchFlowDecider.canOpenController(snap.transportMode, snap.state, snap.wifiState)
         if (shouldAutoLaunch) {
             pendingLaunchOnConnect = false
+            autoDiscoverableArmed = false
             launchGamepad()
+            return
+        }
+
+        if (nextStep == AutoNextStep.AUTO_DISCOVERABLE &&
+            isActivityResumed &&
+            !isLaunchingSystemBtFlow &&
+            !hasAutoRequestedDiscoverableThisTurnOn &&
+            !intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
+        ) {
+            hasAutoRequestedDiscoverableThisTurnOn = true
+            autoDiscoverableArmed = false
+            pendingLaunchOnConnect = true
+            onDiscoverableClicked()
         }
     }
 
@@ -1398,6 +1469,7 @@ class MainActivity : Activity() {
 
         if (isConnectedOrConnecting) {
             pendingLaunchOnConnect = false
+            autoDiscoverableArmed = false
             if (isWifi) {
                 hidService?.disconnectWifiHost()
             } else {
@@ -1431,12 +1503,29 @@ class MainActivity : Activity() {
             val addr = prefs.lastBtAddress
             if (!addr.isNullOrBlank()) {
                 pendingLaunchOnConnect = true
+                autoDiscoverableArmed = false
                 hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)
                 hidService?.connectDevice(addr)
             } else {
-                hidService?.testHapticAndRumble()
+                pendingLaunchOnConnect = true
+                autoDiscoverableArmed = true
+                onDiscoverableClicked()
             }
         }
+    }
+
+    private fun armAutoBtPipeline() {
+        intent.removeExtra(EXTRA_OPEN_SETTINGS)
+        pendingLaunchOnConnect = true
+        autoDiscoverableArmed = true
+        hasAutoRequestedDiscoverableThisTurnOn = false
+        hidService?.clearSuppressAutoReconnect()
+        hidService?.autoConnectIfNeeded(
+            lastBtAddress = prefs.lastBtAddress,
+            lastWifiIp = prefs.lastWifiIp,
+            lastWifiPort = prefs.lastWifiPort,
+            lastWifiName = prefs.lastWifiName
+        )
     }
 
     private fun onDiscoverableClicked() {
@@ -1450,6 +1539,7 @@ class MainActivity : Activity() {
         when {
             snap == null || snap.state == HidConnectionState.REGISTERING ||
                 snap.btIdentityHealth == BtIdentityHealth.APPLYING -> {
+                armAutoBtPipeline()
                 Toast.makeText(this, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
                 return
             }
@@ -1469,6 +1559,7 @@ class MainActivity : Activity() {
             }
         }
 
+        pendingLaunchOnConnect = true
         hidService?.ensureControllerBtIdentityApplied()
         val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
             putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
@@ -1486,6 +1577,7 @@ class MainActivity : Activity() {
     }
 
     private fun triggerEnableBluetooth() {
+        armAutoBtPipeline()
         if (hidService?.tryAutoEnableBluetooth() == true) {
             Toast.makeText(this, "Turning Bluetooth ON automatically…", Toast.LENGTH_SHORT).show()
         } else {
@@ -1494,6 +1586,7 @@ class MainActivity : Activity() {
     }
 
     private fun triggerCycleBluetooth(showManualHint: Boolean = false) {
+        armAutoBtPipeline()
         if (hidService?.tryAutoCycleBluetooth() == true) {
             Toast.makeText(this, "Restarting Bluetooth OFF → ON automatically…", Toast.LENGTH_SHORT).show()
         } else {
@@ -1713,9 +1806,12 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     if (device.isConnected) {
                         pendingLaunchOnConnect = false
+                        autoDiscoverableArmed = false
                         hidService?.disconnectCurrentDevice()
                     } else {
+                        intent.removeExtra(EXTRA_OPEN_SETTINGS)
                         pendingLaunchOnConnect = true
+                        autoDiscoverableArmed = false
                         prefs.lastBtAddress = device.address
                         prefs.transportMode = TransportMode.BLUETOOTH_HID
                         hidService?.setTransportMode(TransportMode.BLUETOOTH_HID)
