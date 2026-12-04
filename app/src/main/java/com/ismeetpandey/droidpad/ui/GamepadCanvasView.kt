@@ -503,23 +503,24 @@ class GamepadCanvasView @JvmOverloads constructor(
         hasSteeringWheel = false
         isTallPedalMode = false
 
-        stickOuterRadius = m.stickOuterRadius
-        stickKnobRadius = m.stickKnobRadius
-        dpadRadius = m.dpadRadius
+        val pro = ControllerLayoutScale.solveProLayout(wf, hf, m)
+        stickOuterRadius = pro.stickOuterRadius
+        stickKnobRadius = pro.stickKnobRadius
+        dpadRadius = pro.dpadRadius
 
-        restLeftCenterX = wf * 0.155f
-        restLeftCenterY = hf * 0.625f
+        restLeftCenterX = pro.leftStickX
+        restLeftCenterY = pro.leftStickY
 
-        dpadCenterX = wf * 0.35f
-        dpadCenterY = hf * 0.735f
+        dpadCenterX = pro.dpadCenterX
+        dpadCenterY = pro.dpadCenterY
 
-        restRightCenterX = wf * 0.625f
-        restRightCenterY = hf * 0.735f
+        restRightCenterX = pro.rightStickX
+        restRightCenterY = pro.rightStickY
 
-        val faceCenterX = wf * 0.828f
-        val faceCenterY = hf * 0.63f
-        val faceOffset = m.faceOffset
-        val faceBtnR = m.faceBtnRadius
+        val faceCenterX = pro.faceCenterX
+        val faceCenterY = pro.faceCenterY
+        val faceOffset = pro.faceOffset
+        val faceBtnR = pro.faceBtnRadius
 
         // Analog L2 / R2 bars + digital L1 / R1 bumpers scaled by screen size
         val trigH = m.triggerHeight
@@ -531,16 +532,16 @@ class GamepadCanvasView @JvmOverloads constructor(
         addRectButton(GamepadButtons.BIT_L1, trigMarginX, bumpY, trigMarginX + trigW, bumpY + bumpH, { it.l1Label }, { it.accentColorHex })
         addRectButton(GamepadButtons.BIT_R1, wf - trigMarginX - trigW, bumpY, wf - trigMarginX, bumpY + bumpH, { it.r1Label }, { it.accentColorHex })
 
-        // Extended floating stick quadrants
+        // Extended floating stick quadrants kept strictly clear of D-Pad & West button
         val leftZoneLeft = unit * 0.22f
         val leftZoneTop = bumpY + bumpH + unit * 0.16f
-        val leftZoneRight = max(leftZoneLeft + unit, dpadCenterX - dpadRadius * 0.92f)
+        val leftZoneRight = pro.leftZoneRight
         val leftZoneBottom = max(leftZoneTop + unit, hf - unit * 0.20f)
         leftStickZoneRect.set(leftZoneLeft, leftZoneTop, leftZoneRight, leftZoneBottom)
 
-        val rightZoneLeft = dpadCenterX + dpadRadius * 1.04f
+        val rightZoneLeft = pro.rightZoneLeft
         val rightZoneTop = hf * 0.38f
-        val rightZoneRight = max(rightZoneLeft + unit, faceCenterX - faceOffset - faceBtnR * 0.62f)
+        val rightZoneRight = pro.rightZoneRight
         val rightZoneBottom = max(rightZoneTop + unit, hf - unit * 0.20f)
         rightStickZoneRect.set(rightZoneLeft, rightZoneTop, rightZoneRight, rightZoneBottom)
 
@@ -551,7 +552,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         addRoundButton(GamepadButtons.BIT_NORTH, faceCenterX, faceCenterY - faceOffset, faceBtnR, { it.northLabel }, { 0xFFF59E0B.toInt() })
 
         // L3 & R3 placed cleanly above floating stick quadrants in the upper-inner pockets
-        val thumbR = m.thumbBtnRadius
+        val thumbR = pro.thumbBtnRadius
         val sysRowY = topMargin + m.hudHeight + unit * 0.24f + m.sysBtnHeight * 0.5f
         val sysHalfOuter = m.sysBtnWidth * 1.72f
         val leftPocketCenter = ((trigMarginX + trigW) + (wf * 0.50f - sysHalfOuter)) * 0.5f
@@ -1161,6 +1162,16 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (action == MotionEvent.ACTION_DOWN && event.pointerCount <= 1) {
+                    clearAllPointers()
+                    resetTouchInputs()
+                    activeLeftAnchorX = restLeftCenterX
+                    activeLeftAnchorY = restLeftCenterY
+                    activeRightAnchorX = restRightCenterX
+                    activeRightAnchorY = restRightCenterY
+                } else if (pruneOrphanedPointers(event) > 0) {
+                    recomputeFromActivePointers(event, skipPointerId = -1)
+                }
                 if (idx !in 0 until event.pointerCount) return true
                 val pointerId = event.getPointerId(idx)
                 val x = event.getX(idx)

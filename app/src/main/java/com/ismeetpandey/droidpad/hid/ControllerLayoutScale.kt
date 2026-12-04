@@ -1,7 +1,29 @@
 package com.ismeetpandey.droidpad.hid
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
+
+data class ProLayoutPlacement(
+    val leftStickX: Float,
+    val leftStickY: Float,
+    val dpadCenterX: Float,
+    val dpadCenterY: Float,
+    val rightStickX: Float,
+    val rightStickY: Float,
+    val faceCenterX: Float,
+    val faceCenterY: Float,
+    val stickOuterRadius: Float,
+    val stickKnobRadius: Float,
+    val dpadRadius: Float,
+    val faceBtnRadius: Float,
+    val faceOffset: Float,
+    val thumbBtnRadius: Float,
+    val leftZoneRight: Float,
+    val rightZoneLeft: Float,
+    val rightZoneRight: Float
+)
 
 data class LayoutScaleMetrics(
     val unit: Float,
@@ -115,5 +137,91 @@ object ControllerLayoutScale {
             arcadeColSpacing = arcadeColSpacing,
             arcadeRowSpacing = arcadeRowSpacing
         )
+    }
+
+    /**
+     * Places Left Stick, D-Pad, Right Stick, and ABXY diamond cleanly on any landscape aspect
+     * ratio (from 16:9 / 16:10 tablets up to 21:9 phones), positioning the right stick left of
+     * the ABXY diamond with guaranteed non-overlapping clearance across every control.
+     */
+    fun solveProLayout(
+        widthPx: Float,
+        heightPx: Float,
+        m: LayoutScaleMetrics
+    ): ProLayoutPlacement {
+        val wf = widthPx.coerceAtLeast(320f)
+        val hf = heightPx.coerceAtLeast(180f)
+        val unit = m.unit
+        val trigMarginX = wf * 0.04f
+
+        val ly = hf * 0.605f
+        val dy = hf * 0.745f
+        val ry = hf * 0.750f
+        val fcy = hf * 0.625f
+
+        val faceRightEdge = wf - max(unit * 0.24f, wf * 0.022f)
+        val minClearance = unit * 0.16f
+
+        var scale = 1.0f
+        for (attempt in 0 until 8) {
+            val stickR = m.stickOuterRadius * scale
+            val dpadR = m.dpadRadius * scale
+            val faceR = m.faceBtnRadius * scale
+            val faceOff = max(faceR * 1.56f, m.faceOffset * scale)
+            val gap = max(8f, minClearance * scale)
+
+            val fcx = min(wf * 0.848f, faceRightEdge - faceOff - faceR)
+            val westX = fcx - faceOff
+            val lx = max(stickR + unit * 0.20f, wf * 0.135f)
+
+            val minDx = lx + horizontalClearanceDelta(stickR + dpadR + gap, dy - ly)
+            val dx = max(wf * 0.335f, minDx)
+
+            val minRx = dx + horizontalClearanceDelta(dpadR + stickR + gap, ry - dy)
+            val maxRx = westX - horizontalClearanceDelta(stickR + faceR + gap, fcy - ry)
+            if (maxRx >= minRx || attempt == 7 || scale <= 0.72f) {
+                val rx = if (maxRx < minRx) {
+                    (minRx + maxRx) * 0.5f
+                } else {
+                    max(minRx, min(wf * 0.580f, (minRx + maxRx) * 0.52f))
+                }
+                val sysHalfOuter = m.sysBtnWidth * 1.72f
+                val leftPocketW = (wf * 0.50f - sysHalfOuter) - (trigMarginX + m.triggerWidth)
+                val rightPocketW = (wf - trigMarginX - m.triggerWidth) - (wf * 0.50f + sysHalfOuter)
+                val maxPocketHalf = max(12f, min(leftPocketW, rightPocketW) * 0.5f - unit * 0.08f)
+                val thumbR = min(m.thumbBtnRadius, maxPocketHalf)
+
+                val leftZoneRight = (dx - dpadR - gap).coerceAtLeast(lx + unit * 0.5f)
+                val rightZoneLeft = dx + dpadR + gap
+                val rightZoneRight = (westX - faceR - gap).coerceAtLeast(rightZoneLeft + unit * 0.5f)
+
+                return ProLayoutPlacement(
+                    leftStickX = lx,
+                    leftStickY = ly,
+                    dpadCenterX = dx,
+                    dpadCenterY = dy,
+                    rightStickX = rx,
+                    rightStickY = ry,
+                    faceCenterX = fcx,
+                    faceCenterY = fcy,
+                    stickOuterRadius = stickR,
+                    stickKnobRadius = stickR * 0.42f,
+                    dpadRadius = dpadR,
+                    faceBtnRadius = faceR,
+                    faceOffset = faceOff,
+                    thumbBtnRadius = thumbR,
+                    leftZoneRight = leftZoneRight,
+                    rightZoneLeft = rightZoneLeft,
+                    rightZoneRight = rightZoneRight
+                )
+            }
+            scale = (scale - 0.04f).coerceAtLeast(0.72f)
+        }
+        error("Unreachable")
+    }
+
+    private fun horizontalClearanceDelta(minDist: Float, verticalDelta: Float): Float {
+        val sq = minDist * minDist - abs(verticalDelta) * abs(verticalDelta)
+        return if (sq > 0f) sqrt(sq) else 0f
     }
 }

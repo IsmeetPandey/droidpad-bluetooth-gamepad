@@ -1,4 +1,4 @@
-# DroidPad v3.0.0 — Console Flagship Dark Bluetooth HID Gamepad & Universal XInput Bridge
+# DroidPad v3.0.1 — Console Flagship Dark Bluetooth HID Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,18 +15,27 @@
 
 ---
 
-## Downloads (v3.0.0)
+## Downloads (v3.0.1)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v3.0.0-release.apk`](release/DroidPad-HID-v3.0.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Unsigned `0..254` (`127`-centered) 5-axis HID descriptor (`X, Y, Z, Rz, Rx`) eliminating Chromium/Windows signed fallback wraparound, cold BT-already-ON conflict guard, and complete **Console Flagship Dark** UI/UX + GPU shader gamepad canvas. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v3.0.1-release.apk`](release/DroidPad-HID-v3.0.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Zero-drop BT HID dispatch + auto channel recovery, non-overlapping Pro Stick/ABXY layout, unsigned `0..254` (`127`-centered) 5-axis HID descriptor, cold BT-already-ON guard, and Console Flagship Dark UI/UX + GPU shaders. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
+
+## What's New in v3.0.1 (Mid-Game Connection Drop Fix & Right Stick Clearance)
+
+- **Mid-Game HID Input Drop & Silent Channel Stall Fix (`HidGamepadService`, `HidStateMachine`, `GamepadCanvasView`):**
+  - Fixed `lastReportBuffer` being overwritten before `proxy.sendReport(...)` returned `true`, which could cause `BtReportPacer` to permanently drop an unsent press/release or stick deflection after brief Bluetooth backpressure; failed sends now schedule an automatic `14 ms` retry and dispatch an immutable payload copy.
+  - Added automatic detection and recovery (`shouldRecoverWedgedBtChannel`) when Android's Bluetooth HID L2CAP Interrupt channel wedges (`sendReport()` fails `8`+ consecutive times) even while `proxy.getConnectionState()` still falsely reports `STATE_CONNECTED`, cycling and reconnecting the link cleanly without restarting the app.
+  - Added non-reference-counted `PowerManager.PARTIAL_WAKE_LOCK` (`DroidPad:HidSession`) while actively connected so CPU/Bluetooth/Wi-Fi schedulers do not throttle mid-game.
+  - Added unconditional orphaned-pointer pruning at `ACTION_DOWN` and `ACTION_POINTER_DOWN` in `GamepadCanvasView` so edge swipes or palm rejection cannot lock touch zones mid-game.
+- **Right Stick Moved Left & Zero Button Overlap (`ControllerLayoutScale.solveProLayout`, `GamepadCanvasView`):** Shifted the Right Analog Stick (`rightStickX < 0.60w`) leftward away from `West (X)` and enforced positive pixel clearance between Left Stick, D-Pad, Right Stick, ABXY diamond, floating stick zones, and `L3/R3` pockets across 16:9, 20:9, 21:9, and tablet aspect ratios.
 
 ## What's New in v3.0.0 (REA Reverse-Engineered Fixes & Console Flagship Dark Redesign)
 

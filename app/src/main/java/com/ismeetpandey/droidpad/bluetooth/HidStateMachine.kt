@@ -12,6 +12,7 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
 
     companion object {
         const val STALE_SEND_FAILURE_THRESHOLD = 8
+        const val MAX_WEDGED_RECOVERIES = 2
 
         fun resolveGetReportReplyId(requestedId: Byte): Byte =
             if ((requestedId.toInt() and 0xFF) == 0) {
@@ -22,6 +23,17 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
 
         fun shouldReconcileStaleBtLink(consecutiveFailures: Int, isProfileConnected: Boolean): Boolean =
             consecutiveFailures >= STALE_SEND_FAILURE_THRESHOLD && !isProfileConnected
+
+        fun shouldRecoverWedgedBtChannel(
+            consecutiveFailures: Int,
+            isProfileConnected: Boolean,
+            recoveryAttempts: Int,
+            cooldownActive: Boolean
+        ): Boolean =
+            consecutiveFailures >= STALE_SEND_FAILURE_THRESHOLD &&
+                isProfileConnected &&
+                recoveryAttempts < MAX_WEDGED_RECOVERIES &&
+                !cooldownActive
 
         fun reconcileSnapshotState(
             currentState: HidConnectionState,

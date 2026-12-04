@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -83,6 +84,8 @@ class HidGamepadService : Service() {
         private const val FRESH_BT_BOOT_WINDOW_MS = 3200L
         private const val PROXY_RETRY_DELAY_MS = 500L
         private const val COLD_CONNECT_RETRY_DELAY_MS = 450L
+        private const val WEDGED_RECOVERY_COOLDOWN_MS = 10_000L
+        private const val WEDGED_RECONNECT_DELAY_MS = 280L
         private const val MAX_PROXY_RETRIES = 3
         private const val MAX_REGISTER_RETRIES = 4
     }
@@ -107,6 +110,11 @@ class HidGamepadService : Service() {
     private val wifiStateMachine = WifiXInputStateMachine()
     private val reportCounter = AtomicInteger(0)
     private val btConsecutiveSendFailures = AtomicInteger(0)
+    private var wedgedRecoveryAttempts = 0
+    @Volatile
+    private var lastWedgedRecoveryElapsedMs = 0L
+    private val wakeLockGuard = Any()
+    private var sessionWakeLock: PowerManager.WakeLock? = null
 
     private lateinit var prefs: PrefsStore
     private lateinit var wifiDiscovery: WifiDiscoveryManager
@@ -591,6 +599,7 @@ class HidGamepadService : Service() {
                                 startedWithBtAlreadyOn = false
                                 cancelPendingConnectTimeoutLocked()
                                 hasDispatchedBtOnce = false
+                                wedgedRecoveryAttempts = 0
                                 activeDevice = device
                                 pendingReconnectAddress = null
                                 pendingAutoBtAddress = null
@@ -976,6 +985,7 @@ class HidGamepadService : Service() {
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
+        releaseSessionWakeLock()
         if (::wifiTransport.isInitialized) {
             wifiTransport.disconnect(sendBye = true)
         }
@@ -1079,6 +1089,7 @@ class HidGamepadService : Service() {
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
+        releaseSessionWakeLock()
         if (::wifiTransport.isInitialized) {
             wifiTransport.disconnect(sendBye = true)
         }
@@ -1405,6 +1416,7 @@ class HidGamepadService : Service() {
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
+        releaseSessionWakeLock()
         if (::wifiTransport.isInitialized) {
             wifiTransport.disconnect(sendBye = true)
         }
@@ -1431,6 +1443,7 @@ class HidGamepadService : Service() {
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
+        releaseSessionWakeLock()
         if (::wifiTransport.isInitialized) {
             wifiTransport.disconnect(sendBye = true)
         }
@@ -2135,20 +2148,28 @@ class HidGamepadService : Service() {
         }
         mainHandler.removeCallbacks(btTrailingFlushRunnable)
         lastBtDispatchNanos = nowNanos
-        hasDispatchedBtOnce = true
 
-        synchronized(lastReportLock) {
-            System.arraycopy(txBuffer, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
-        }
+        // Send a fresh immutable copy over Binder IPC so concurrent input frames cannot alias
+        val payloadCopy = txBuffer.copyOf(HidDescriptors.REPORT_BYTE_LENGTH)
         val sent = try {
-            proxy.sendReport(target, HidDescriptors.REPORT_ID, txBuffer)
+            proxy.sendReport(target, HidDescriptors.REPORT_ID, payloadCopy)
         } catch (_: SecurityException) {
             false
         }
         if (sent) {
+            synchronized(lastReportLock) {
+                System.arraycopy(payloadCopy, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
+            }
+            hasDispatchedBtOnce = true
             btConsecutiveSendFailures.set(0)
+            wedgedRecoveryAttempts = 0
             reportCounter.incrementAndGet()
         } else {
+            if (!forceFlush) {
+                // Retry automatically on brief BT ACL queue saturation instead of dropping the final state
+                mainHandler.removeCallbacks(btTrailingFlushRunnable)
+                mainHandler.postDelayed(btTrailingFlushRunnable, 14L)
+            }
             onBtSendFailed(proxy, target)
         }
     }
@@ -2174,6 +2195,7 @@ class HidGamepadService : Service() {
         }
         if (sent) {
             btConsecutiveSendFailures.set(0)
+            wedgedRecoveryAttempts = 0
         } else {
             onBtSendFailed(proxy, target)
         }
@@ -2183,6 +2205,7 @@ class HidGamepadService : Service() {
         val failures = btConsecutiveSendFailures.incrementAndGet()
         if (failures < HidStateMachine.STALE_SEND_FAILURE_THRESHOLD) return
         runOnBtExecutor {
+            val nowMs = SystemClock.elapsedRealtime()
             val shouldCheck = synchronized(stateLock) {
                 transportMode == TransportMode.BLUETOOTH_HID &&
                     isAppRegistered &&
@@ -2196,35 +2219,77 @@ class HidGamepadService : Service() {
             } catch (_: SecurityException) {
                 false
             }
-            if (!HidStateMachine.shouldReconcileStaleBtLink(failures, isStillConnected)) return@runOnBtExecutor
-            btConsecutiveSendFailures.set(0)
-            var changed = false
-            synchronized(stateLock) {
-                if (activeDevice?.address == target.address ||
-                    stateMachine.connectedDeviceAddress == target.address
-                ) {
+            if (HidStateMachine.shouldReconcileStaleBtLink(failures, isStillConnected)) {
+                btConsecutiveSendFailures.set(0)
+                var changed = false
+                synchronized(stateLock) {
+                    if (activeDevice?.address == target.address ||
+                        stateMachine.connectedDeviceAddress == target.address
+                    ) {
+                        activeDevice = null
+                        resetLastReportBuffer()
+                        stateMachine.onDeviceConnectionChanged(
+                            target.safeName(),
+                            target.address,
+                            connected = false
+                        )
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    resetTxBufferOutsideStateLock()
+                    notifyListeners()
+                    updateNotification()
+                    val shouldReconnect = synchronized(stateLock) {
+                        !suppressAutoReconnect &&
+                            transportMode == TransportMode.BLUETOOTH_HID &&
+                            isAppRegistered &&
+                            !pendingReregister
+                    }
+                    if (shouldReconnect && hasBluetoothConnectPermission()) {
+                        connectDeviceOnBtExecutor(target.address)
+                    }
+                }
+                return@runOnBtExecutor
+            }
+
+            // Detect L2CAP HID interrupt channel wedge where OS still reports STATE_CONNECTED
+            val cooldownActive = (nowMs - lastWedgedRecoveryElapsedMs) < WEDGED_RECOVERY_COOLDOWN_MS
+            val shouldCycleWedgedLink = synchronized(stateLock) {
+                HidStateMachine.shouldRecoverWedgedBtChannel(
+                    consecutiveFailures = failures,
+                    isProfileConnected = isStillConnected,
+                    recoveryAttempts = wedgedRecoveryAttempts,
+                    cooldownActive = cooldownActive
+                ) && !suppressAutoReconnect &&
+                    (activeDevice?.address == target.address || stateMachine.connectedDeviceAddress == target.address)
+            }
+            if (shouldCycleWedgedLink) {
+                synchronized(stateLock) {
+                    wedgedRecoveryAttempts += 1
+                    lastWedgedRecoveryElapsedMs = nowMs
                     activeDevice = null
                     resetLastReportBuffer()
                     stateMachine.onDeviceConnectionChanged(
                         target.safeName(),
                         target.address,
-                        connected = false
+                        connected = false,
+                        connecting = true
                     )
-                    changed = true
                 }
-            }
-            if (changed) {
-                resetTxBufferOutsideStateLock()
+                btConsecutiveSendFailures.set(0)
+                recordTrace("BT_RECOVER", "wedged HID channel ($failures failures while connected); cycling link")
                 notifyListeners()
                 updateNotification()
-                val shouldReconnect = synchronized(stateLock) {
-                    !suppressAutoReconnect &&
-                        transportMode == TransportMode.BLUETOOTH_HID &&
-                        isAppRegistered &&
-                        !pendingReregister
-                }
-                if (shouldReconnect && hasBluetoothConnectPermission()) {
-                    connectDeviceOnBtExecutor(target.address)
+                runCatching { proxy.disconnect(target) }
+                try {
+                    btExecutor.schedule({
+                        if (!isDestroyed && hasBluetoothConnectPermission()) {
+                            connectDeviceOnBtExecutor(target.address, allowRetryInConnecting = true)
+                        }
+                    }, WEDGED_RECONNECT_DELAY_MS, TimeUnit.MILLISECONDS)
+                } catch (_: RejectedExecutionException) {
+                    // Service shutting down.
                 }
             }
         }
@@ -3381,12 +3446,52 @@ class HidGamepadService : Service() {
     }
 
     private fun updateNotification() {
+        syncSessionWakeLock()
         if (isDestroyed || !isForegroundStarted) return
         val mgr = getSystemService(NotificationManager::class.java) ?: return
         runCatching { mgr.notify(NOTIFICATION_ID, buildNotification()) }
     }
 
+    private fun syncSessionWakeLock() {
+        if (!isDestroyed && hasActiveTransportConnection()) {
+            acquireSessionWakeLock()
+        } else {
+            releaseSessionWakeLock()
+        }
+    }
+
+    private fun acquireSessionWakeLock() {
+        synchronized(wakeLockGuard) {
+            val existing = sessionWakeLock
+            if (existing?.isHeld == true) return
+            runCatching {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidPad:HidSession").apply {
+                    setReferenceCounted(false)
+                    // 4-hour safety cap in case process terminates unexpectedly
+                    acquire(4L * 60L * 60L * 1000L)
+                }
+                sessionWakeLock = lock
+            }
+        }
+    }
+
+    private fun releaseSessionWakeLock() {
+        synchronized(wakeLockGuard) {
+            val lock = sessionWakeLock
+            sessionWakeLock = null
+            if (lock != null) {
+                runCatching {
+                    if (lock.isHeld) {
+                        lock.release()
+                    }
+                }
+            }
+        }
+    }
+
     private fun demoteForegroundNotificationOnly() {
+        releaseSessionWakeLock()
         if (isForegroundStarted) {
             runCatching {
                 stopForeground(STOP_FOREGROUND_REMOVE)

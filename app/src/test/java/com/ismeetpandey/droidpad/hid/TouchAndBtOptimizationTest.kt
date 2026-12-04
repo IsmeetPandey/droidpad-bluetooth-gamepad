@@ -83,4 +83,57 @@ class TouchAndBtOptimizationTest {
         assertTrue(prunedCount == 2)
         assertTrue(cleared == listOf(0, 3))
     }
+
+    @Test
+    fun proStandardLayoutHasZeroOverlapBetweenRightCursorAndFaceButtonsAcrossScreens() {
+        val configs = listOf(
+            Triple(1920f, 1080f, 2.75f),
+            Triple(2160f, 1080f, 2.75f),
+            Triple(2400f, 1080f, 2.75f),
+            Triple(1280f, 720f, 2.0f),
+            Triple(2560f, 1600f, 2.0f)
+        )
+        for ((w, h, density) in configs) {
+            val metrics = ControllerLayoutScale.compute(w, h, density)
+            val pro = ControllerLayoutScale.solveProLayout(w, h, metrics)
+            val westX = pro.faceCenterX - pro.faceOffset
+            val westY = pro.faceCenterY
+            val distRtoWest = kotlin.math.hypot(
+                (pro.rightStickX - westX).toDouble(),
+                (pro.rightStickY - westY).toDouble()
+            ).toFloat()
+            val minRtoWest = pro.stickOuterRadius + pro.faceBtnRadius + 6f
+            assertTrue(
+                "Right stick overlapped West face button on ${w}x$h: dist=$distRtoWest < min=$minRtoWest",
+                distRtoWest >= minRtoWest
+            )
+
+            val distRtoDpad = kotlin.math.hypot(
+                (pro.rightStickX - pro.dpadCenterX).toDouble(),
+                (pro.rightStickY - pro.dpadCenterY).toDouble()
+            ).toFloat()
+            assertTrue(
+                "Right stick overlapped D-pad on ${w}x$h: dist=$distRtoDpad",
+                distRtoDpad >= pro.stickOuterRadius + pro.dpadRadius + 6f
+            )
+
+            val distLtoDpad = kotlin.math.hypot(
+                (pro.leftStickX - pro.dpadCenterX).toDouble(),
+                (pro.leftStickY - pro.dpadCenterY).toDouble()
+            ).toFloat()
+            assertTrue(
+                "Left stick overlapped D-pad on ${w}x$h: dist=$distLtoDpad",
+                distLtoDpad >= pro.stickOuterRadius + pro.dpadRadius + 6f
+            )
+
+            assertTrue(
+                "Right stick center should sit left (<0.60w) on ${w}x$h: rx=${pro.rightStickX}",
+                pro.rightStickX < w * 0.60f
+            )
+            assertTrue(
+                "Right floating zone touched West button on ${w}x$h",
+                pro.rightZoneRight <= westX - pro.faceBtnRadius
+            )
+        }
+    }
 }
