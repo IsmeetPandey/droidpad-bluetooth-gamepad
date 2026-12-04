@@ -37,7 +37,7 @@ class HidReportEncoderTest {
     }
 
     @Test
-    fun encode_packsSignedAxesAndUnsignedTriggers() {
+    fun encode_packsSignedAxesAndMirrorsRightYToChromiumRxWithZeroRestPadding() {
         val state = GamepadState(
             leftX = -1f,
             leftY = 1f,
@@ -51,9 +51,9 @@ class HidReportEncoderTest {
         assertEquals((-127).toByte(), report[3])
         assertEquals(127.toByte(), report[4])
         assertEquals(64.toByte(), report[5])
-        assertEquals((-64).toByte(), report[6])
-        assertEquals(255, report[7].toInt() and 0xFF)
-        assertEquals(128, report[8].toInt() and 0xFF)
+        assertEquals((-64).toByte(), report[6]) // Rz (DirectInput / winmm Right Stick Y)
+        assertEquals((-64).toByte(), report[7]) // Rx (Chromium RawInput axes[3] Right Stick Y)
+        assertEquals(0.toByte(), report[8])     // Const zero padding
     }
 
     @Test

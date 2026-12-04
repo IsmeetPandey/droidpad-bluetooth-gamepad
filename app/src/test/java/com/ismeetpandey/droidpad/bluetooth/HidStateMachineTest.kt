@@ -357,4 +357,37 @@ class HidStateMachineTest {
             )
         )
     }
+
+    @Test
+    fun evaluateEnvironment_preservesErrorUntilExplicitRecovery_andRespectsPendingReregister() {
+        val sm = HidStateMachine()
+        sm.evaluateEnvironment(btSupported = true, btEnabled = true, hasPermissions = true)
+        sm.onError("HID registration failed after 3 attempts.")
+        assertEquals(HidConnectionState.ERROR, sm.state)
+
+        // Routine environment poll while BT is still ON must NOT wipe ERROR into REGISTERING
+        val retained = sm.evaluateEnvironment(btSupported = true, btEnabled = true, hasPermissions = true)
+        assertEquals(HidConnectionState.ERROR, retained)
+        assertEquals("HID registration failed after 3 attempts.", sm.errorMessage)
+
+        // Explicit retry resets back into REGISTERING cleanly
+        val retried = sm.evaluateEnvironment(
+            btSupported = true,
+            btEnabled = true,
+            hasPermissions = true,
+            clearError = true
+        )
+        assertEquals(HidConnectionState.REGISTERING, retried)
+        assertNull(sm.errorMessage)
+
+        // During pending unregistration/re-registration, bt ticker must NOT prematurely reconcile
+        assertFalse(
+            HidStateMachine.shouldReconcileBtTick(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                currentState = HidConnectionState.REGISTERING,
+                hasProxy = true,
+                pendingReregister = true
+            )
+        )
+    }
 }

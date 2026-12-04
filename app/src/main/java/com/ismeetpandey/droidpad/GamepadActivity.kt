@@ -60,6 +60,8 @@ class GamepadActivity : Activity(), SensorEventListener {
 
     private var hasTiltBaseline = false
     private var tiltBaselineRollRad = 0f
+    private var lastTiltRotation = Surface.ROTATION_0
+    private var activeExitDialog: AlertDialog? = null
     private val rotationMatrix = FloatArray(9)
     private val remappedMatrix = FloatArray(9)
     private val orientationAngles = FloatArray(3)
@@ -98,6 +100,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                     lastWifiPort = prefs.lastWifiPort,
                     lastWifiName = prefs.lastWifiName
                 )
+                canvasView.forceEmitCurrentState()
             }
         }
 
@@ -255,6 +258,11 @@ class GamepadActivity : Activity(), SensorEventListener {
                 lastWifiPort = prefs.lastWifiPort,
                 lastWifiName = prefs.lastWifiName
             )
+            if (connectionOverlay.visibility == View.VISIBLE &&
+                prefs.transportMode == com.ismeetpandey.droidpad.hid.TransportMode.WIFI_XINPUT
+            ) {
+                svc.startWifiDiscovery()
+            }
             snapshotListener(svc.getSnapshot())
         }
 
@@ -266,7 +274,9 @@ class GamepadActivity : Activity(), SensorEventListener {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             enableImmersiveMode()
+            registerGyroSensorIfNeeded()
         } else {
+            unregisterGyroSensor()
             clearExternalInputs()
             canvasView.resetAllInputsAndNotify()
         }
@@ -292,10 +302,12 @@ class GamepadActivity : Activity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        activeExitDialog?.dismiss()
+        activeExitDialog = null
         unregisterGyroSensor()
         hidService?.sendEmptyReport()
         hidService?.setControllerUiVisible(false)
-        if (isFinishing && !isOpeningSettings && !isChangingConfigurations) {
+        if (isFinishing && !isChangingConfigurations) {
             hidService?.stopForegroundNotificationIfIdle()
         }
         unregisterSnapshotListener()
@@ -352,31 +364,41 @@ class GamepadActivity : Activity(), SensorEventListener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (prefs.volumeTriggersEnabled && connectionOverlay.visibility != View.VISIBLE) {
-            val code = event.keyCode
-            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                when (event.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (event.repeatCount == 0) {
-                            if (code == KeyEvent.KEYCODE_VOLUME_UP) {
-                                volumeUpPressed = true
-                            } else {
-                                volumeDownPressed = true
-                            }
-                            if (prefs.hapticsEnabled) triggerHapticTick()
-                            pushExternalInputs()
-                        }
-                        return true
-                    }
-                    KeyEvent.ACTION_UP -> {
+        val code = event.keyCode
+        val isVolKey = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (isVolKey && (event.action == KeyEvent.ACTION_UP || (event.flags and KeyEvent.FLAG_CANCELED) != 0)) {
+            val wasHeld = if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                volumeUpPressed.also { volumeUpPressed = false }
+            } else {
+                volumeDownPressed.also { volumeDownPressed = false }
+            }
+            if (wasHeld) {
+                pushExternalInputs()
+                return true
+            }
+        }
+        if (prefs.volumeTriggersEnabled && connectionOverlay.visibility != View.VISIBLE && isVolKey) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0 && (event.flags and KeyEvent.FLAG_CANCELED) == 0) {
                         if (code == KeyEvent.KEYCODE_VOLUME_UP) {
-                            volumeUpPressed = false
+                            volumeUpPressed = true
                         } else {
-                            volumeDownPressed = false
+                            volumeDownPressed = true
                         }
+                        if (prefs.hapticsEnabled) triggerHapticTick()
                         pushExternalInputs()
-                        return true
                     }
+                    return true
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                        volumeUpPressed = false
+                    } else {
+                        volumeDownPressed = false
+                    }
+                    pushExternalInputs()
+                    return true
                 }
             }
         }
@@ -389,6 +411,10 @@ class GamepadActivity : Activity(), SensorEventListener {
         if (mode == GyroMode.OFF) return
 
         val rotation = currentDisplayRotation()
+        if (rotation != lastTiltRotation) {
+            lastTiltRotation = rotation
+            hasTiltBaseline = false
+        }
         when (mode) {
             GyroMode.TILT_STEER -> {
                 if (event.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR &&
@@ -624,7 +650,8 @@ class GamepadActivity : Activity(), SensorEventListener {
             ) == PackageManager.PERMISSION_GRANTED
 
     private fun confirmAndHandleExit() {
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        activeExitDialog?.dismiss()
+        activeExitDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Leave Gamepad?")
             .setMessage("Choose whether to return to Setup or exit completely and restore your phone's Bluetooth name & state.")
             .setNegativeButton("Keep Playing", null)
@@ -636,6 +663,13 @@ class GamepadActivity : Activity(), SensorEventListener {
                 hidService?.disconnectWifiHost()
                 hidService?.stopWifiDiscovery()
                 hidService?.stopForegroundNotificationIfIdle()
+                if (isTaskRoot) {
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    )
+                }
                 finish()
             }
             .setPositiveButton("Exit & Restore BT") { _, _ ->
@@ -658,6 +692,7 @@ class GamepadActivity : Activity(), SensorEventListener {
                     finishAffinity()
                 }
             }
+            .setOnDismissListener { activeExitDialog = null }
             .show()
     }
 

@@ -34,6 +34,8 @@
     <string name="btn_make_discoverable_connected">Pair New Device</string>
     <string name="btn_discoverable_preparing">Preparing HID…</string>
     <string name="btn_discoverable_cycle_first">Cycle BT First</string>
+    <string name="bt_broadcast_name_off">Broadcast Name: Bluetooth Off</string>
+    <string name="bt_broadcast_name_hid_error">HID Registration Error — Tap Retry HID</string>
     <string name="label_identity_profile">Controller Identity Lock (Restarts App)</string>
     <string name="label_advanced_identity">Advanced &amp; Controller Identity</string>
     <string name="label_haptics_rumble">Haptics &amp; Controller Rumble</string>

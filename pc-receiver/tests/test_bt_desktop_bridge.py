@@ -258,3 +258,132 @@ def test_winmm_mapper_ignores_unmapped_trigger_axes_and_uses_l2_r2_button_bits()
     assert trig_pkt.rt == 255
 
 
+def test_desktop_navigator_reset_clears_latched_chord_and_prevents_unexpected_toggle():
+    events: list[tuple[int, bool]] = []
+    nav = dnav.DesktopNavigator(send_key=lambda vk, is_down: events.append((vk, is_down)))
+
+    chord_down = dnav.protocol.InputPacket(
+        version=2, flags=0, seq=1,
+        buttons=dnav.XUSB_BACK | dnav.XUSB_START,
+        lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ) if hasattr(dnav, "protocol") else protocol.InputPacket(
+        version=2, flags=0, seq=1,
+        buttons=dnav.XUSB_BACK | dnav.XUSB_START,
+        lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    )
+    nav.process_packet(chord_down)
+    nav.reset()
+
+    release = protocol.InputPacket(
+        version=2, flags=0, seq=2,
+        buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    )
+    assert nav.process_packet(release) is False
+    assert nav.enabled is False
+    assert events == []
+
+
+def test_desktop_navigator_chord_releases_held_keys_and_blocks_asymmetric_release_leak():
+    events: list[tuple[int, bool]] = []
+    nav = dnav.DesktopNavigator(send_key=lambda vk, is_down: events.append((vk, is_down)))
+
+    # Toggle Desktop Nav ON
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=1,
+        buttons=dnav.XUSB_BACK | dnav.XUSB_START,
+        lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=2,
+        buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    assert nav.enabled is True
+
+    # Hold A -> VK_SPACE down
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=3,
+        buttons=dnav.XUSB_A, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    assert (dnav.VK_SPACE, True) in events
+    events.clear()
+
+    # Now press Select+Start while A was held -> must release held VK_SPACE
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=4,
+        buttons=dnav.XUSB_A | dnav.XUSB_BACK | dnav.XUSB_START,
+        lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    assert (dnav.VK_SPACE, False) in events
+    events.clear()
+
+    # Toggle ON/OFF asymmetrically: Back releases 1 frame before Start
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=5,
+        buttons=dnav.XUSB_START, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=6,
+        buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    assert nav.enabled is False
+    # Re-enable with asymmetric release (Start kept 1 frame) -> must NOT leak VK_RETURN
+    events.clear()
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=7,
+        buttons=dnav.XUSB_BACK | dnav.XUSB_START,
+        lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=8,
+        buttons=dnav.XUSB_START, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    nav.process_packet(protocol.InputPacket(
+        version=2, flags=0, seq=9,
+        buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    ))
+    assert nav.enabled is True
+    assert all(vk != dnav.VK_RETURN for vk, _ in events)
+
+
+def test_winmm_device_filter_rejects_all_microsoft_vid_045e_controllers():
+    real_xbox_bt = btb.WinmmDeviceCaps(
+        joy_id=2, mid=0x045E, pid=0x0B13, name="Bluetooth XINPUT compatible input device",
+        num_buttons=16, num_axes=6, has_pov=True,
+    )
+    assert btb.is_eligible_droidpad_bt_device(real_xbox_bt) is False
+
+
+def test_winmm_mapper_5_axis_signed_rx_mirror_keeps_triggers_zero_at_rest():
+    # When DroidPad HID declares 5 signed axes (X, Y, Z, Rz, Rx where Rx mirrors Rz for Chromium axes[3]),
+    # num_axes is 5 and u_pos (Rx) rests at center (32767) with valid u_range (0, 65535).
+    # Mapper must NOT misread centered u_pos as 50% LT trigger.
+    idle_pkt = btb.map_winmm_state_to_input_packet(
+        seq=1,
+        x_pos=32767, y_pos=32767, z_pos=32767, r_pos=32767,
+        u_pos=32767, v_pos=32767,
+        pov=btb._JOY_POVCENTERED,
+        buttons=0,
+        num_axes=5,
+        u_range=(0, 65535),
+        v_range=(0, 0),
+    )
+    assert idle_pkt.lt == 0
+    assert idle_pkt.rt == 0
+
+    down_right_stick = btb.map_winmm_state_to_input_packet(
+        seq=2,
+        x_pos=32767, y_pos=32767, z_pos=32767, r_pos=65535,
+        u_pos=65535, v_pos=32767,
+        pov=btb._JOY_POVCENTERED,
+        buttons=(1 << 6) | (1 << 7),
+        num_axes=5,
+        u_range=(0, 65535),
+        v_range=(0, 0),
+    )
+    assert down_right_stick.ry == -32767
+    assert down_right_stick.lt == 255
+    assert down_right_stick.rt == 255
+
+
+
+

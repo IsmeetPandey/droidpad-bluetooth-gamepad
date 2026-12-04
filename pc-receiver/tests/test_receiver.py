@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import receiver as receiver_mod
-from protocol import FLAG_DISCONNECT, FLAG_INPUT, FLAG_KEEPALIVE, PACKET_VERSION
+from protocol import FLAG_DISCONNECT, FLAG_INPUT, FLAG_KEEPALIVE, PACKET_VERSION, InputPacket
 from receiver import DroidPadReceiver, ViGEmXInputBackend
 
 
@@ -277,3 +277,91 @@ def test_udp_loopback_end_to_end_discovery_input_ack_and_rumble():
     finally:
         rx.stop()
         thread.join(timeout=2.0)
+
+
+def test_receiver_ignores_delayed_input_after_disconnect_and_allows_clean_reconnect():
+    backend = FakeXInputBackend()
+    rx = DroidPadReceiver(
+        backend=backend,
+        pc_name="TEST-PC",
+        data_port=0,
+        discovery_port=0,
+        timeout_sec=2.0,
+        send_udp=lambda _p, _a: None,
+    )
+    phone_addr = ("192.168.1.50", 51000)
+    rx.process_data_datagram(make_dp(seq=25, buttons=0x1000), phone_addr, now=100.0)
+    rx.process_data_datagram(make_dp(seq=26, flags=FLAG_DISCONNECT, buttons=0), phone_addr, now=100.1)
+    assert len(backend.applied) == 1
+    assert backend.resets == 1
+
+    # Delayed stale UDP input from the old session must NOT resurrect a ghost session
+    rx.process_data_datagram(make_dp(seq=24, buttons=0x2000), phone_addr, now=100.2)
+    rx.process_data_datagram(make_dp(seq=25, buttons=0x2000), phone_addr, now=100.25)
+    assert len(backend.applied) == 1
+
+    # Clean restart from the same phone starts at low seq (1..4) -> accepted immediately
+    rx.process_data_datagram(make_dp(seq=1, buttons=0x4000), phone_addr, now=100.3)
+    assert len(backend.applied) == 2
+    assert backend.applied[-1].buttons == 0x4000
+
+
+def test_receiver_allows_same_addr_restart_and_blocks_other_ip_hijack():
+    backend = FakeXInputBackend()
+    rx = DroidPadReceiver(
+        backend=backend,
+        pc_name="TEST-PC",
+        data_port=0,
+        discovery_port=0,
+        timeout_sec=2.0,
+        send_udp=lambda _p, _a: None,
+    )
+    phone_a = ("192.168.1.50", 51000)
+    phone_b = ("192.168.1.99", 51000)
+
+    rx.process_data_datagram(make_dp(seq=40, buttons=0x1000), phone_a, now=100.0)
+    # Other IP trying to hijack active session within timeout must be rejected
+    rx.process_data_datagram(make_dp(seq=1, buttons=0x2000), phone_b, now=100.4)
+    assert len(backend.applied) == 1
+
+    # Same phone restarting cleanly (seq=1 after seq=40) must be accepted
+    rx.process_data_datagram(make_dp(seq=1, buttons=0x4000), phone_a, now=100.5)
+    assert len(backend.applied) == 2
+    assert backend.applied[-1].buttons == 0x4000
+
+
+def test_receiver_arbitrates_wifi_and_bt_sources_and_skips_redundant_resets():
+    backend = FakeXInputBackend()
+    rx = DroidPadReceiver(
+        backend=backend,
+        pc_name="TEST-PC",
+        data_port=0,
+        discovery_port=0,
+        timeout_sec=2.0,
+        send_udp=lambda _p, _a: None,
+    )
+    phone_addr = ("192.168.1.50", 51000)
+    rx.process_data_datagram(make_dp(seq=1, buttons=0x1000), phone_addr, now=100.0)
+
+    bt_pkt = InputPacket(
+        version=PACKET_VERSION, flags=FLAG_INPUT, seq=1,
+        buttons=0x2000, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0,
+    )
+    # While Wi-Fi is active, BT Bridge cannot overwrite sticks or reset Wi-Fi's controller
+    rx.apply_external_packet(bt_pkt)
+    assert backend.applied[-1].buttons == 0x1000
+    rx.on_external_disconnect()
+    assert backend.resets == 0
+
+    # Explicit Wi-Fi disconnect resets once; redundant timeout does not reset again
+    rx.process_data_datagram(make_dp(seq=2, flags=FLAG_DISCONNECT, buttons=0), phone_addr, now=100.2)
+    rx.check_timeout(now=105.0)
+    assert backend.resets == 1
+
+    # Now BT Bridge owns active source and works cleanly
+    rx.apply_external_packet(bt_pkt)
+    assert backend.applied[-1].buttons == 0x2000
+    rx.check_timeout(now=106.0)
+    assert backend.resets == 1
+    rx.on_external_disconnect()
+    assert backend.resets == 2

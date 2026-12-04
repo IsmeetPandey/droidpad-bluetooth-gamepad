@@ -221,9 +221,13 @@ class DroidPadReceiver:
         self._backend_lock = threading.Lock()
         self.desktop_nav = desktop_nav or DesktopNavigator(on_mode_changed=self._on_desktop_nav_mode_changed)
         self._bt_bridge: Optional[WinmmBluetoothBridge] = None
+        self._active_source: str = "none"
+        self._backend_is_neutral: bool = True
         self._client_addr: Optional[Address] = None
         self._last_seq: Optional[int] = None
         self._last_seen: float = 0.0
+        self._last_disconnected_addr: Optional[Address] = None
+        self._last_disconnected_at: float = -1e9
         self._large_motor: int = 0
         self._small_motor: int = 0
         self._ack_seq: int = 0
@@ -244,9 +248,10 @@ class DroidPadReceiver:
         if self._send_udp_override is not None:
             self._send_udp_override(payload, addr)
             return
-        if self._data_sock is not None:
+        sock = self._data_sock
+        if sock is not None:
             try:
-                self._data_sock.sendto(payload, addr)
+                sock.sendto(payload, addr)
             except OSError:
                 pass
 
@@ -277,23 +282,43 @@ class DroidPadReceiver:
             f"'{caps.name}' (VID=0x{caps.mid:04X}, PID=0x{caps.pid:04X}) -> Xbox 360 XInput"
         )
 
+    def _reset_output_locked(self, force: bool = False) -> None:
+        # Caller holds self._backend_lock
+        self.desktop_nav.reset()
+        if force or not self._backend_is_neutral:
+            self.backend.reset()
+            self._backend_is_neutral = True
+
     def _dispatch_input_packet(self, pkt: InputPacket) -> None:
         # Caller holds self._backend_lock
         if self.desktop_nav.process_packet(pkt):
-            self.backend.reset()
+            if not self._backend_is_neutral:
+                self.backend.reset()
+                self._backend_is_neutral = True
         else:
             self.backend.apply_input(pkt)
+            self._backend_is_neutral = False
 
     def apply_external_packet(self, pkt: InputPacket) -> None:
         """Apply an input packet sourced from the local Bluetooth DirectInput bridge."""
+        with self._lock:
+            if self._active_source == "wifi":
+                return
+            self._active_source = "bt"
         with self._backend_lock:
+            with self._lock:
+                if self._active_source != "bt":
+                    return
             self._dispatch_input_packet(pkt)
 
     def on_external_disconnect(self) -> None:
         """Reset output state when the bridged Bluetooth DirectInput controller disconnects."""
+        with self._lock:
+            if self._active_source != "bt":
+                return
+            self._active_source = "none"
         with self._backend_lock:
-            self.desktop_nav.release_all()
-            self.backend.reset()
+            self._reset_output_locked(force=True)
         print("[DroidPad BT Bridge] Bluetooth controller disconnected -> Xbox 360 reset to neutral.")
 
     @staticmethod
@@ -315,8 +340,26 @@ class DroidPadReceiver:
         should_reset = False
 
         with self._lock:
-            if self._client_addr != addr:
+            if self._client_addr is None:
+                # Ignore delayed high-seq packets from a just-disconnected peer so no ghost session resurrects
+                if (
+                    self._last_disconnected_addr == addr
+                    and (ts - self._last_disconnected_at) < 1.0
+                    and pkt.seq > 4
+                ):
+                    return
                 self._client_addr = addr
+                self._last_seq = None
+                self._active_source = "wifi"
+            elif self._client_addr != addr:
+                # Reject active session hijack from another IP until current client times out/disconnects
+                if (ts - self._last_seen) <= self.timeout_sec:
+                    return
+                self._client_addr = addr
+                self._last_seq = None
+                self._active_source = "wifi"
+            elif self._last_seq is not None and self._last_seq > 8 and 1 <= pkt.seq <= 4:
+                # Same client cleanly restarted its sequence counter
                 self._last_seq = None
 
             if not self._is_newer_seq(pkt.seq, self._last_seq):
@@ -324,12 +367,16 @@ class DroidPadReceiver:
 
             self._last_seq = pkt.seq
             self._last_seen = ts
+            self._active_source = "wifi"
 
             if pkt.flags == FLAG_DISCONNECT:
+                self._last_disconnected_addr = addr
+                self._last_disconnected_at = ts
                 self._client_addr = None
                 self._last_seq = None
                 self._large_motor = 0
                 self._small_motor = 0
+                self._active_source = "none"
                 should_reset = True
             elif pkt.flags == FLAG_INPUT:
                 should_apply = True
@@ -343,8 +390,7 @@ class DroidPadReceiver:
 
         if should_reset:
             with self._backend_lock:
-                self.desktop_nav.release_all()
-                self.backend.reset()
+                self._reset_output_locked(force=True)
         elif should_apply:
             with self._backend_lock:
                 self._dispatch_input_packet(pkt)
@@ -357,15 +403,18 @@ class DroidPadReceiver:
         should_reset = False
         with self._lock:
             if self._client_addr is not None and (ts - self._last_seen) > self.timeout_sec:
+                self._last_disconnected_addr = self._client_addr
+                self._last_disconnected_at = ts
                 self._client_addr = None
                 self._last_seq = None
                 self._large_motor = 0
                 self._small_motor = 0
-                should_reset = True
+                if self._active_source == "wifi":
+                    self._active_source = "none"
+                    should_reset = True
         if should_reset:
             with self._backend_lock:
-                self.desktop_nav.release_all()
-                self.backend.reset()
+                self._reset_output_locked(force=True)
 
     def serve_forever(self) -> None:
         try:
@@ -423,19 +472,22 @@ class DroidPadReceiver:
     def _discovery_loop(self) -> None:
         beacon = build_beacon_payload(self.pc_name, self.data_port)
         last_bcast = 0.0
-        while self._running and self._disc_sock is not None:
+        while self._running:
+            sock = self._disc_sock
+            if sock is None:
+                break
             now = time.monotonic()
             if now - last_bcast >= 1.5:
                 for target_ip in self._broadcast_targets:
                     try:
-                        self._disc_sock.sendto(beacon, (target_ip, self.discovery_port))
+                        sock.sendto(beacon, (target_ip, self.discovery_port))
                     except OSError:
                         pass
                 last_bcast = now
             try:
-                data, addr = self._disc_sock.recvfrom(256)
+                data, addr = sock.recvfrom(256)
                 if data.strip() == DISCOVER_PROBE:
-                    self._disc_sock.sendto(beacon, addr)
+                    sock.sendto(beacon, addr)
             except socket.timeout:
                 pass
             except OSError:
@@ -447,6 +499,14 @@ class DroidPadReceiver:
         if self._bt_bridge is not None:
             self._bt_bridge.stop()
             self._bt_bridge = None
+        with self._backend_lock:
+            self.desktop_nav.reset()
+            self.backend.close()
+            self._backend_is_neutral = True
+        with self._lock:
+            self._active_source = "none"
+            self._client_addr = None
+            self._last_seq = None
         for sock in (self._data_sock, self._disc_sock):
             if sock is not None:
                 try:
@@ -455,9 +515,6 @@ class DroidPadReceiver:
                     pass
         self._data_sock = None
         self._disc_sock = None
-        with self._backend_lock:
-            self.desktop_nav.release_all()
-            self.backend.close()
 
 
 def main(argv: Optional[list[str]] = None) -> int:

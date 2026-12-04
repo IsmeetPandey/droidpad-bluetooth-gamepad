@@ -14,6 +14,7 @@ enum class AutoNextStep {
 
 enum class BtActionButtonMode {
     PREPARING_HID,
+    RETRY_HID,
     TURN_ON_BT,
     CYCLE_BT_FIRST,
     CONNECTED_DISCOVERABLE,
@@ -24,6 +25,8 @@ enum class BtBadgeMode {
     CONNECTED_HOST,
     CONNECTING_HOST,
     READY_TO_PAIR,
+    BT_OFF,
+    HID_ERROR,
     BROADCAST_NAME_MATCHED,
     BROADCAST_NAME_PENDING,
     IDLE_DEFAULT
@@ -137,6 +140,11 @@ object BtAutoPipeline {
         ) {
             return BtActionButtonMode.TURN_ON_BT
         }
+        if (hidState == HidConnectionState.ERROR &&
+            transportMode == TransportMode.BLUETOOTH_HID
+        ) {
+            return BtActionButtonMode.RETRY_HID
+        }
         if (guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE) {
             return BtActionButtonMode.CYCLE_BT_FIRST
         }
@@ -160,6 +168,9 @@ object BtAutoPipeline {
         isNameSpoofed: Boolean,
         adapterName: String?
     ): BtBadgeMode = when {
+        hidState == HidConnectionState.BT_DISABLED ||
+            guideHealth == BtIdentityHealth.BT_OFF -> BtBadgeMode.BT_OFF
+        hidState == HidConnectionState.ERROR -> BtBadgeMode.HID_ERROR
         hidState == HidConnectionState.CONNECTED -> BtBadgeMode.CONNECTED_HOST
         hidState == HidConnectionState.CONNECTING -> BtBadgeMode.CONNECTING_HOST
         guideHealth == BtIdentityHealth.VERIFIED_CONTROLLER -> BtBadgeMode.READY_TO_PAIR

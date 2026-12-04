@@ -119,8 +119,13 @@ class WifiDiscoveryManager(
     }
 
     fun probeNow() {
-        val sock = socket ?: return
-        if (!running.get()) return
+        val sock: DatagramSocket?
+        val isRunning: Boolean
+        synchronized(lockGuard) {
+            isRunning = running.get()
+            sock = socket
+        }
+        if (!isRunning || sock == null) return
         Thread({
             runCatching { sendProbePacket(sock) }
         }, "DroidPad-WifiProbe").apply {
@@ -145,6 +150,9 @@ class WifiDiscoveryManager(
         }
         runCatching { sockToClose?.close() }
         threadToInterrupt?.interrupt()
+        if (threadToInterrupt != null && threadToInterrupt !== Thread.currentThread()) {
+            runCatching { threadToInterrupt.join(250L) }
+        }
         releaseMulticastLock(lockToRelease)
     }
 

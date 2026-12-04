@@ -456,4 +456,36 @@ class BtIdentityMonitorTest {
         assertNull(monitor.pendingReconnectAddress)
         assertFalse(monitor.cycleOffObserved)
     }
+
+    @Test
+    fun localNameChangeBroadcast_preservesOemRenameBlockedState() {
+        val monitor = BtIdentityMonitor()
+        monitor.onEnvironmentUpdated(
+            btEnabled = true,
+            hasPermission = true,
+            isBluetoothMode = true,
+            spoofEnabled = true,
+            expectedName = "Xbox Wireless Controller",
+            observedName = "Galaxy S24",
+            isAppRegistered = false
+        )
+        monitor.onRenameAttempt(
+            expectedName = "Xbox Wireless Controller",
+            readBackName = "Galaxy S24",
+            success = false,
+            wasRadioAlreadyOn = true,
+            activeOrLastAddress = null,
+            verifiedNamesMatch = false
+        )
+        assertEquals(BtIdentityHealth.OEM_RENAME_BLOCKED, monitor.health)
+
+        // Late ACTION_LOCAL_NAME_CHANGED echoing the phone name must NOT regress OEM_RENAME_BLOCKED to APPLYING
+        val nextHealth = monitor.onLocalNameChanged(
+            expectedName = "Xbox Wireless Controller",
+            newName = "Galaxy S24",
+            btEnabled = true,
+            activeOrLastAddress = null
+        )
+        assertEquals(BtIdentityHealth.OEM_RENAME_BLOCKED, nextHealth)
+    }
 }

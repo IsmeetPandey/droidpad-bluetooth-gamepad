@@ -97,12 +97,20 @@ class DesktopNavigator:
         self._send_key = send_key or _default_win32_send_key
         self._on_mode_changed = on_mode_changed
         self._chord_latched: bool = False
+        self._chord_release_suppressed: bool = False
         self._active_vks: set[int] = set()
 
     def release_all(self) -> None:
-        for vk in list(self._active_vks):
-            self._send_key(vk, False)
-        self._active_vks.clear()
+        try:
+            for vk in list(self._active_vks):
+                self._send_key(vk, False)
+        finally:
+            self._active_vks.clear()
+
+    def reset(self) -> None:
+        self.release_all()
+        self._chord_latched = False
+        self._chord_release_suppressed = False
 
     def _sync_vk(self, vk: int, pressed: bool) -> None:
         if pressed and vk not in self._active_vks:
@@ -117,19 +125,30 @@ class DesktopNavigator:
         Process a controller packet. Returns True when Desktop/YouTube Navigation mode is
         currently consuming the packet (caller should keep virtual gamepad neutral).
         """
-        chord_active = (packet.buttons & (XUSB_BACK | XUSB_START)) == (XUSB_BACK | XUSB_START)
+        chord_mask = XUSB_BACK | XUSB_START
+        chord_active = (packet.buttons & chord_mask) == chord_mask
         if chord_active:
             if not self._chord_latched:
                 self._chord_latched = True
+                if self._active_vks:
+                    self.release_all()
             return self.enabled
         elif self._chord_latched:
             self._chord_latched = False
             self.enabled = not self.enabled
+            self._chord_release_suppressed = (packet.buttons & chord_mask) != 0
             if not self.enabled:
                 self.release_all()
             if self._on_mode_changed is not None:
                 self._on_mode_changed(self.enabled)
-            return self.enabled
+            return self.enabled or self._chord_release_suppressed
+
+        if self._chord_release_suppressed:
+            if (packet.buttons & chord_mask) == 0:
+                self._chord_release_suppressed = False
+            elif not self.enabled:
+                # Hold ViGEm neutral until both chord buttons are released so Back/Start cannot leak into games
+                return True
 
         if not self.enabled:
             if self._active_vks:

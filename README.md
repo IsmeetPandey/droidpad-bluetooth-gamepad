@@ -1,4 +1,4 @@
-# DroidPad v2.9.2 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
+# DroidPad v2.9.3 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,18 +15,26 @@
 
 ---
 
-## Downloads (v2.9.2)
+## Downloads (v2.9.3)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.2-release.apk`](release/DroidPad-HID-v2.9.2-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Zero-drift Chromium/Windows HID descriptor (`X, Y, Z, Rz` sticks + Digital `L2/R2` Buttons 7 & 8), accurate Connected UI badges, and functional Pro/Racing/Arcade layouts. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.3-release.apk`](release/DroidPad-HID-v2.9.3-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Zero-drift 5-axis signed HID descriptor (`X, Y, Z, Rz` + signed `Rx` Right-Stick-Y mirror for Chromium `axes[3]`), digital `L2/R2` Buttons 7 & 8, hardened Bluetooth/Wi-Fi/Touch/Bridge state machines, and Pro/Racing/Arcade layouts. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
+
+## What's New in v2.9.3 (Right-Stick Vertical Chromium Fix & Full State Audit)
+
+- **Right Stick Up/Down Restored in Chromium & Browser Games (`HidDescriptors`, `HidReportEncoder`, `bt_xinput_bridge.py`):** In `v2.9.2`, removing unipolar triggers (`Rx`/`Ry`) fixed `-1.0` cursor drift but caused Chromium `RawInputGamepadDeviceWin` (`axis_index = Usage - 0x30`) to leave `axes[3]` empty while putting `Rz` at `axes[5]` — so the right joystick worked left/right (`Z`/`axes[2]`) but not up/down in browser games like GTA San Andreas. `v2.9.3` declares a **signed `-127..127` `Rx` (`0x33`) axis in Byte 7 mirroring `rightY`** alongside `Rz` (`0x35`), keeping every axis at exact `0.0` rest (`zero upward drift`) while restoring full Right-Stick Up/Down across Chromium, Windows DirectInput, `winmm`, and Android (`bt_xinput_bridge.py` requires 6 axes for analog trigger pairs so 5-axis signed `Rx` never triggers half-`LT`). *(Forget & re-pair DroidPad once on Windows so Windows reloads the updated descriptor.)*
+- **Full `/state-audit` Hardening Across Android & PC Bridge:**
+  - **Bluetooth & Lifecycle FSM (`HidGamepadService`, `HidStateMachine`, `BtAutoPipeline`):** Fixed mode-switch `suppressAutoReconnect` lockout, stale `WIFI_XINPUT` BT connection acceptance/reconciliation, delayed `unregisterApp()` retry-kill races, stuck `ERROR` / `pendingAutoReEnableAfterOff` states, blocking `reportLock` IPC during `onBtSendFailed`, and explicit `RETRY_HID` / `BT_OFF` / `HID_ERROR` UI states.
+  - **Wi-Fi, Touch, Gyro & Haptics (`WifiXInputTransport`, `WifiDiscoveryManager`, `RumbleController`, `GamepadCanvasView`, `GamepadActivity`, `MainActivity`):** Serialized `RumbleController`, switched Wi-Fi watchdogs to monotonic `elapsedRealtime()`, validated `DR` peer IP/port, prevented rapid-reopen `BindException`, guarded multi-touch single-zone collisions, added `wheelAnchorAngleRad` / `onDetachedFromWindow` / cancelled volume-key release cleanup, and reset tilt baseline across rotation changes.
+  - **PC Receiver (`desktop_nav.py`, `receiver.py`, `bt_xinput_bridge.py`):** Added `DesktopNavigator.reset()`, released held keys & blocked asymmetric `Select+Start` leak, blocked post-disconnect UDP ghost resurrection and cross-IP hijack, arbitrated Wi-Fi vs BT Bridge active source ownership, and filtered out all `VID_045E` Microsoft wireless controllers.
 
 ## What's New in v2.9.2 (Zero Browser/Windows Cursor Drift & Connected UI Sync)
 

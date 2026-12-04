@@ -1,8 +1,11 @@
 package com.ismeetpandey.droidpad.wifi
 
 import android.content.Context
+import android.net.InetAddresses
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
@@ -13,6 +16,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +46,7 @@ class WifiXInputTransport(
 
     private val txLock = Any()
     private val pendingLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val txBuffer = ByteArray(WifiXInputProtocol.INPUT_PACKET_BYTES)
     private val seqCounter = AtomicLong(1L)
     private val active = AtomicBoolean(false)
@@ -63,6 +68,7 @@ class WifiXInputTransport(
     private var pendingState: GamepadState? = null
     private var pendingDeadzone: Float = 0f
     private var pendingFlushScheduled = false
+    private var pendingFlushFuture: Future<*>? = null
     @Volatile
     private var lastInputSentNs = 0L
 
@@ -75,6 +81,8 @@ class WifiXInputTransport(
         synchronized(pendingLock) {
             pendingState = null
             pendingFlushScheduled = false
+            pendingFlushFuture?.cancel(false)
+            pendingFlushFuture = null
         }
         lastInputSentNs = 0L
 
@@ -102,14 +110,12 @@ class WifiXInputTransport(
         exec.execute {
             if (!sessionActive.get() || !active.get() || socket !== sock) return@execute
             try {
-                targetAddress = InetAddress.getByName(host.hostIp)
+                targetAddress = resolveHostAddress(host.hostIp)
                 if (sessionActive.get() && active.get() && socket === sock) {
                     sendPacketInternal(GamepadState(), 0f, WifiXInputProtocol.FLAG_KEEPALIVE)
                 }
-            } catch (e: Exception) {
-                if (sessionActive.get() && active.get() && socket === sock) {
-                    onError("Invalid PC IP address: ${host.hostIp}")
-                }
+            } catch (_: Exception) {
+                dispatchError("Invalid PC IP address: ${host.hostIp}", sock, sessionActive)
             }
         }
 
@@ -131,6 +137,10 @@ class WifiXInputTransport(
                     val pkt = DatagramPacket(rxBuf, rxBuf.size)
                     sock.receive(pkt)
                     if (!sessionActive.get() || !active.get() || socket !== sock) break
+                    val expectedAddr = targetAddress
+                    if (expectedAddr != null && (pkt.address != expectedAddr || pkt.port != host.udpPort)) {
+                        continue
+                    }
                     val rumble = WifiXInputProtocol.parseRumblePacket(pkt.data, pkt.length)
                     if (rumble != null) {
                         consecutiveSendErrors.set(0)
@@ -139,9 +149,7 @@ class WifiXInputTransport(
                 } catch (_: SocketTimeoutException) {
                     // Normal poll tick.
                 } catch (e: Exception) {
-                    if (sessionActive.get() && active.get() && socket === sock) {
-                        onError("Wi-Fi receive error: ${e.message ?: "closed"}")
-                    }
+                    dispatchError("Wi-Fi receive error: ${e.message ?: "closed"}", sock, sessionActive)
                     break
                 }
             }
@@ -154,27 +162,24 @@ class WifiXInputTransport(
     fun sendState(state: GamepadState, deadzone: Float) {
         if (!active.get()) return
         val exec = ioExecutor ?: return
-        val shouldSchedule: Boolean
+        val elapsedNs = System.nanoTime() - lastInputSentNs
+        val delayNs = (MIN_INPUT_INTERVAL_NS - elapsedNs).coerceAtLeast(0L)
         synchronized(pendingLock) {
             pendingState = state
             pendingDeadzone = deadzone
             if (pendingFlushScheduled) {
-                shouldSchedule = false
-            } else {
-                pendingFlushScheduled = true
-                shouldSchedule = true
+                return
             }
-        }
-        if (!shouldSchedule) return
-
-        val elapsedNs = System.nanoTime() - lastInputSentNs
-        val delayNs = (MIN_INPUT_INTERVAL_NS - elapsedNs).coerceAtLeast(0L)
-        runCatching {
-            if (delayNs == 0L) {
-                exec.execute { flushPendingInput() }
-            } else {
-                exec.schedule({ flushPendingInput() }, delayNs, TimeUnit.NANOSECONDS)
-            }
+            pendingFlushScheduled = true
+            pendingFlushFuture = runCatching {
+                if (delayNs == 0L) {
+                    exec.submit { flushPendingInput() }
+                } else {
+                    exec.schedule({ flushPendingInput() }, delayNs, TimeUnit.NANOSECONDS)
+                }
+            }.onFailure {
+                pendingFlushScheduled = false
+            }.getOrNull()
         }
     }
 
@@ -184,6 +189,8 @@ class WifiXInputTransport(
         synchronized(pendingLock) {
             pendingState = null
             pendingFlushScheduled = false
+            pendingFlushFuture?.cancel(false)
+            pendingFlushFuture = null
         }
         runCatching {
             exec.execute {
@@ -208,6 +215,8 @@ class WifiXInputTransport(
         synchronized(pendingLock) {
             pendingState = null
             pendingFlushScheduled = false
+            pendingFlushFuture?.cancel(false)
+            pendingFlushFuture = null
         }
         targetHost = null
         targetAddress = null
@@ -264,6 +273,7 @@ class WifiXInputTransport(
             dz = pendingDeadzone
             pendingState = null
             pendingFlushScheduled = false
+            pendingFlushFuture = null
         }
         if (stateToSend != null && active.get()) {
             lastInputSentNs = System.nanoTime()
@@ -294,13 +304,32 @@ class WifiXInputTransport(
                 }
             } catch (e: IOException) {
                 val failures = consecutiveSendErrors.incrementAndGet()
-                if (failures > MAX_CONSECUTIVE_SEND_ERRORS && active.get() && socket === sock) {
-                    onError("UDP send failed: ${e.message ?: "network error"}")
+                if (failures > MAX_CONSECUTIVE_SEND_ERRORS) {
+                    currentSessionActive?.let {
+                        dispatchError("UDP send failed: ${e.message ?: "network error"}", sock, it)
+                    }
                 }
             } catch (e: Exception) {
-                if (active.get() && socket === sock) {
-                    onError("UDP send failed: ${e.message ?: "network error"}")
+                currentSessionActive?.let {
+                    dispatchError("UDP send failed: ${e.message ?: "network error"}", sock, it)
                 }
+            }
+            Unit
+        }
+    }
+
+    private fun resolveHostAddress(hostIp: String): InetAddress {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && InetAddresses.isNumericAddress(hostIp)) {
+            return InetAddresses.parseNumericAddress(hostIp)
+        }
+        return InetAddress.getByName(hostIp)
+    }
+
+    private fun dispatchError(message: String, sock: DatagramSocket, sessionActive: AtomicBoolean) {
+        if (!sessionActive.get() || !active.get() || socket !== sock) return
+        mainHandler.post {
+            if (sessionActive.get() && active.get() && socket === sock) {
+                onError(message)
             }
         }
     }

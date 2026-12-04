@@ -41,8 +41,8 @@ object HidReportEncoder {
         dest[2] = (hat and 0x0F).toByte()
         encodeAxisPairInto(state.leftX, state.leftY, deadzone, dest, 3)
         encodeAxisPairInto(state.rightX, state.rightY, deadzone, dest, 5)
-        dest[7] = InputMath.floatTriggerToUnsignedByte(state.leftTrigger)
-        dest[8] = InputMath.floatTriggerToUnsignedByte(state.rightTrigger)
+        dest[7] = dest[6] // Signed -127..127 Rx mirror of Right Stick Y for Chromium RawInput axes[3]
+        dest[8] = 0
     }
 
     private fun encodeAxisPairInto(

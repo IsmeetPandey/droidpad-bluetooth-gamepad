@@ -42,9 +42,11 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
         fun shouldReconcileBtTick(
             transportMode: TransportMode,
             currentState: HidConnectionState,
-            hasProxy: Boolean
+            hasProxy: Boolean,
+            pendingReregister: Boolean = false
         ): Boolean =
             hasProxy &&
+                !pendingReregister &&
                 transportMode == TransportMode.BLUETOOTH_HID &&
                 (currentState == HidConnectionState.CONNECTED ||
                     currentState == HidConnectionState.CONNECTING ||
@@ -70,9 +72,14 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
     fun evaluateEnvironment(
         btSupported: Boolean,
         btEnabled: Boolean,
-        hasPermissions: Boolean
+        hasPermissions: Boolean,
+        clearError: Boolean = false
     ): HidConnectionState {
-        errorMessage = null
+        val preserveError = state == HidConnectionState.ERROR && !clearError &&
+            btSupported && btEnabled && hasPermissions
+        if (!preserveError) {
+            errorMessage = null
+        }
         state = when {
             !btSupported -> {
                 clearConnectedDevice()
@@ -86,6 +93,7 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
                 clearConnectedDevice()
                 HidConnectionState.BT_DISABLED
             }
+            preserveError -> HidConnectionState.ERROR
             state == HidConnectionState.CONNECTED ||
                 state == HidConnectionState.CONNECTING ||
                 state == HidConnectionState.READY -> state

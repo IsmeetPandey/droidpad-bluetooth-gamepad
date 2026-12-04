@@ -6,7 +6,11 @@ package com.ismeetpandey.droidpad.hid
  */
 object PointerSlotSanitizer {
 
-    fun pruneMissing(pointerIds: IntArray, livePointerIds: IntArray): Int {
+    fun pruneMissing(
+        pointerIds: IntArray,
+        livePointerIds: IntArray,
+        onPrunedSlot: ((Int) -> Unit)? = null
+    ): Int {
         var pruned = 0
         for (slot in pointerIds.indices) {
             val id = pointerIds[slot]
@@ -20,6 +24,7 @@ object PointerSlotSanitizer {
             }
             if (!stillLive) {
                 pointerIds[slot] = -1
+                onPrunedSlot?.invoke(slot)
                 pruned++
             }
         }

@@ -26,39 +26,48 @@ class RumbleController(context: Context) {
         context.getSystemService(Vibrator::class.java)
     }
 
-    @Volatile
-    private var lastVibrateMs = 0L
+    private val lock = Any()
 
-    @Volatile
+    private var lastVibrateMs = 0L
     private var isVibrating = false
 
     fun applyRumble(feedback: RumbleFeedback, enabled: Boolean) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
-        if (!enabled) {
-            stop()
-            return
-        }
-        if (feedback.largeMotor <= 0 && feedback.smallMotor <= 0) {
-            stop()
-            return
-        }
-        val combined = max(feedback.largeMotor, (feedback.smallMotor * 0.75f).toInt()).coerceIn(0, 255)
-        if (combined <= 4) {
-            stop()
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastVibrateMs < MIN_RETRIGGER_INTERVAL_MS) return
-        lastVibrateMs = now
-        val amplitude = combined.coerceIn(1, 255)
-        runCatching {
-            vib.vibrate(VibrationEffect.createOneShot(RUMBLE_DURATION_MS, amplitude))
-            isVibrating = true
+        synchronized(lock) {
+            if (!enabled) {
+                stopLocked()
+                return
+            }
+            if (feedback.largeMotor <= 0 && feedback.smallMotor <= 0) {
+                stopLocked()
+                return
+            }
+            val combined = max(feedback.largeMotor, (feedback.smallMotor * 0.75f).toInt()).coerceIn(0, 255)
+            if (combined <= 4) {
+                stopLocked()
+                return
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastVibrateMs < MIN_RETRIGGER_INTERVAL_MS) return
+            lastVibrateMs = now
+            val amplitude = combined.coerceIn(1, 255)
+            runCatching {
+                isVibrating = true
+                vib.vibrate(VibrationEffect.createOneShot(RUMBLE_DURATION_MS, amplitude))
+            }.onFailure {
+                isVibrating = false
+            }
         }
     }
 
     fun stop() {
+        synchronized(lock) {
+            stopLocked()
+        }
+    }
+
+    private fun stopLocked() {
         lastVibrateMs = 0L
         if (!isVibrating) return
         isVibrating = false

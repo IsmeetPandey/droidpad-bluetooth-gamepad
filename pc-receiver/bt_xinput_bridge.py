@@ -37,10 +37,10 @@ class WinmmDeviceCaps:
 
 def is_eligible_droidpad_bt_device(caps: WinmmDeviceCaps) -> bool:
     """
-    Match DroidPad's Bluetooth HID DirectInput device while strictly excluding ViGEmBus
-    virtual Xbox 360 controllers (`VID_045E&PID_028E`) to guarantee zero feedback loop.
+    Match DroidPad's Bluetooth HID DirectInput device while strictly excluding Microsoft
+    XInput/ViGEmBus controllers (`VID_045E`) to guarantee zero feedback loop or mirroring.
     """
-    if caps.mid == _MICROSOFT_VID and caps.pid == _XBOX360_PID:
+    if caps.mid == _MICROSOFT_VID:
         return False
     if "Xbox 360 For Windows" in caps.name:
         return False
@@ -139,7 +139,7 @@ def map_winmm_state_to_input_packet(
     if buttons & (1 << 12):
         xusb |= dnav.XUSB_GUIDE
 
-    lt = _winmm_trigger_to_byte(u_pos, u_range) if (num_axes >= 5 and u_range[1] > u_range[0]) else 0
+    lt = _winmm_trigger_to_byte(u_pos, u_range) if (num_axes >= 6 and u_range[1] > u_range[0]) else 0
     rt = _winmm_trigger_to_byte(v_pos, v_range) if (num_axes >= 6 and v_range[1] > v_range[0]) else 0
     if lt == 0 and (buttons & (1 << 6)):
         lt = 255
@@ -245,66 +245,71 @@ class WinmmBluetoothBridge:
 
         active_caps: Optional[WinmmDeviceCaps] = None
         seq = 1
-        while not self._stop_event.is_set():
-            if active_caps is None:
-                num_devs = int(winmm.joyGetNumDevs())
-                info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=_JOY_RETURNALL)
-                caps_struct = JOYCAPSW()
-                for jid in range(min(num_devs, 16)):
-                    if winmm.joyGetDevCapsW(jid, ctypes.byref(caps_struct), ctypes.sizeof(JOYCAPSW)) != _JOYERR_NOERROR:
-                        continue
-                    candidate = WinmmDeviceCaps(
-                        joy_id=jid,
-                        mid=int(caps_struct.wMid),
-                        pid=int(caps_struct.wPid),
-                        name=str(caps_struct.szPname),
-                        num_buttons=int(caps_struct.wNumButtons),
-                        num_axes=int(caps_struct.wNumAxes),
-                        has_pov=(int(caps_struct.wCaps) & _JOYCAPS_HASPOV) != 0,
-                        x_range=(int(caps_struct.wXmin), int(caps_struct.wXmax)),
-                        y_range=(int(caps_struct.wYmin), int(caps_struct.wYmax)),
-                        z_range=(int(caps_struct.wZmin), int(caps_struct.wZmax)),
-                        r_range=(int(caps_struct.wRmin), int(caps_struct.wRmax)),
-                        u_range=(int(caps_struct.wUmin), int(caps_struct.wUmax)),
-                        v_range=(int(caps_struct.wVmin), int(caps_struct.wVmax)),
-                    )
-                    if not is_eligible_droidpad_bt_device(candidate):
-                        continue
-                    if winmm.joyGetPosEx(jid, ctypes.byref(info)) == _JOYERR_NOERROR:
-                        active_caps = candidate
-                        if self._on_connected is not None:
-                            self._on_connected(candidate)
-                        break
+        try:
+            while not self._stop_event.is_set():
                 if active_caps is None:
-                    self._stop_event.wait(0.75)
+                    num_devs = int(winmm.joyGetNumDevs())
+                    info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=_JOY_RETURNALL)
+                    caps_struct = JOYCAPSW()
+                    for jid in range(min(num_devs, 16)):
+                        if winmm.joyGetDevCapsW(jid, ctypes.byref(caps_struct), ctypes.sizeof(JOYCAPSW)) != _JOYERR_NOERROR:
+                            continue
+                        candidate = WinmmDeviceCaps(
+                            joy_id=jid,
+                            mid=int(caps_struct.wMid),
+                            pid=int(caps_struct.wPid),
+                            name=str(caps_struct.szPname),
+                            num_buttons=int(caps_struct.wNumButtons),
+                            num_axes=int(caps_struct.wNumAxes),
+                            has_pov=(int(caps_struct.wCaps) & _JOYCAPS_HASPOV) != 0,
+                            x_range=(int(caps_struct.wXmin), int(caps_struct.wXmax)),
+                            y_range=(int(caps_struct.wYmin), int(caps_struct.wYmax)),
+                            z_range=(int(caps_struct.wZmin), int(caps_struct.wZmax)),
+                            r_range=(int(caps_struct.wRmin), int(caps_struct.wRmax)),
+                            u_range=(int(caps_struct.wUmin), int(caps_struct.wUmax)),
+                            v_range=(int(caps_struct.wVmin), int(caps_struct.wVmax)),
+                        )
+                        if not is_eligible_droidpad_bt_device(candidate):
+                            continue
+                        if winmm.joyGetPosEx(jid, ctypes.byref(info)) == _JOYERR_NOERROR:
+                            active_caps = candidate
+                            if self._on_connected is not None:
+                                self._on_connected(candidate)
+                            break
+                    if active_caps is None:
+                        self._stop_event.wait(0.75)
+                        continue
+
+                info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=_JOY_RETURNALL)
+                if winmm.joyGetPosEx(active_caps.joy_id, ctypes.byref(info)) != _JOYERR_NOERROR:
+                    active_caps = None
+                    if self._on_disconnect is not None:
+                        self._on_disconnect()
+                    self._stop_event.wait(0.5)
                     continue
 
-            info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=_JOY_RETURNALL)
-            if winmm.joyGetPosEx(active_caps.joy_id, ctypes.byref(info)) != _JOYERR_NOERROR:
+                pkt = map_winmm_state_to_input_packet(
+                    seq=seq,
+                    x_pos=int(info.dwXpos),
+                    y_pos=int(info.dwYpos),
+                    z_pos=int(info.dwZpos),
+                    r_pos=int(info.dwRpos),
+                    u_pos=int(info.dwUpos),
+                    v_pos=int(info.dwVpos),
+                    pov=int(info.dwPOV),
+                    buttons=int(info.dwButtons),
+                    x_range=active_caps.x_range,
+                    y_range=active_caps.y_range,
+                    z_range=active_caps.z_range,
+                    r_range=active_caps.r_range,
+                    u_range=active_caps.u_range,
+                    v_range=active_caps.v_range,
+                    num_axes=active_caps.num_axes,
+                )
+                seq += 1
+                self._on_packet(pkt)
+                self._stop_event.wait(self._poll_interval_sec)
+        finally:
+            if active_caps is not None and self._on_disconnect is not None:
                 active_caps = None
-                if self._on_disconnect is not None:
-                    self._on_disconnect()
-                self._stop_event.wait(0.5)
-                continue
-
-            pkt = map_winmm_state_to_input_packet(
-                seq=seq,
-                x_pos=int(info.dwXpos),
-                y_pos=int(info.dwYpos),
-                z_pos=int(info.dwZpos),
-                r_pos=int(info.dwRpos),
-                u_pos=int(info.dwUpos),
-                v_pos=int(info.dwVpos),
-                pov=int(info.dwPOV),
-                buttons=int(info.dwButtons),
-                x_range=active_caps.x_range,
-                y_range=active_caps.y_range,
-                z_range=active_caps.z_range,
-                r_range=active_caps.r_range,
-                u_range=active_caps.u_range,
-                v_range=active_caps.v_range,
-                num_axes=active_caps.num_axes,
-            )
-            seq += 1
-            self._on_packet(pkt)
-            self._stop_event.wait(self._poll_interval_sec)
+                self._on_disconnect()

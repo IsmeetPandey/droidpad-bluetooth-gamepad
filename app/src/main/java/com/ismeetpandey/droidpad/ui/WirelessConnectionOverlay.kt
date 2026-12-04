@@ -184,8 +184,16 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 BtActionButtonMode.PREPARING_HID -> {
                     Toast.makeText(context, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
                 }
+                BtActionButtonMode.RETRY_HID -> {
+                    hidService?.clearSuppressAutoReconnect()
+                    hidService?.retryHidRegistration()
+                    Toast.makeText(context, "Retrying Bluetooth HID registration…", Toast.LENGTH_SHORT).show()
+                }
                 BtActionButtonMode.TURN_ON_BT -> {
-                    onEnableBluetoothRequested?.invoke()
+                    hidService?.clearSuppressAutoReconnect()
+                    if (hidService?.tryAutoEnableBluetooth() != true) {
+                        onEnableBluetoothRequested?.invoke()
+                    }
                 }
                 BtActionButtonMode.CYCLE_BT_FIRST -> {
                     if (hidService?.tryAutoCycleBluetooth() != true) {
@@ -484,6 +492,14 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 tvOverlayBtBroadcastName.text = context.getString(R.string.bt_verified_identity_fmt, identityName)
                 tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
             }
+            BtBadgeMode.BT_OFF -> {
+                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_broadcast_name_off)
+                tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.status_amber))
+            }
+            BtBadgeMode.HID_ERROR -> {
+                tvOverlayBtBroadcastName.text = context.getString(R.string.bt_broadcast_name_hid_error)
+                tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.status_red))
+            }
             BtBadgeMode.BROADCAST_NAME_MATCHED -> {
                 tvOverlayBtBroadcastName.text = "Broadcast Name: $adapterName"
                 tvOverlayBtBroadcastName.setTextColor(ContextCompat.getColor(context, R.color.accent_emerald))
@@ -696,6 +712,11 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                 btnOverlayDiscoverable.text = context.getString(R.string.btn_discoverable_preparing)
                 btnOverlayDiscoverable.isEnabled = false
                 btnOverlayDiscoverable.alpha = 0.55f
+            }
+            BtActionButtonMode.RETRY_HID -> {
+                btnOverlayDiscoverable.text = context.getString(R.string.btn_retry_hid)
+                btnOverlayDiscoverable.isEnabled = true
+                btnOverlayDiscoverable.alpha = 1.0f
             }
             BtActionButtonMode.TURN_ON_BT -> {
                 btnOverlayDiscoverable.text = context.getString(R.string.hero_action_turn_on_bt)

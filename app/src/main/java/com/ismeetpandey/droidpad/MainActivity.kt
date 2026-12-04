@@ -161,6 +161,7 @@ class MainActivity : Activity() {
     private var hasAttemptedAutoEnableBt = false
     private var hasPromptedBtConflictThisSession = false
     private var btConflictDialog: AlertDialog? = null
+    private var activeDialog: AlertDialog? = null
     private var pendingLaunchOnConnect = false
     private var autoDiscoverableArmed = false
     private var hasAutoRequestedDiscoverableThisTurnOn = false
@@ -343,6 +344,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         btConflictDialog?.dismiss()
         btConflictDialog = null
+        activeDialog?.dismiss()
+        activeDialog = null
         if (isFinishing && isTaskRoot && !isLaunchingGamepad && !isLaunchingSystemBtFlow) {
             hidService?.stopForegroundNotificationIfIdle()
         }
@@ -680,7 +683,8 @@ class MainActivity : Activity() {
         }
         scroll.addView(textView)
 
-        AlertDialog.Builder(this)
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(this)
             .setTitle("Live Connection Trace")
             .setView(scroll)
             .setPositiveButton(R.string.btn_copy_trace) { _, _ ->
@@ -693,6 +697,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Retrying HID profile registration…", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 
@@ -782,6 +787,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectTransportMode(mode: TransportMode) {
+        pendingLaunchOnConnect = false
         prefs.transportMode = mode
         highlightSelectedTransport(mode)
         updateTransportHostCardVisibility(mode)
@@ -829,7 +835,8 @@ class MainActivity : Activity() {
 
         if (isFinishing || isDestroyed) return
         val identityLabel = if (targetSpoof) targetProfile.btDeviceName else "Phone Default"
-        AlertDialog.Builder(this)
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(this)
             .setTitle("Restart to Apply Controller Identity?")
             .setMessage(
                 "Switching to \"$identityLabel\" updates Bluetooth HID SDP descriptors and broadcast metadata.\n\n" +
@@ -866,6 +873,7 @@ class MainActivity : Activity() {
             .setOnCancelListener {
                 revertIdentityControls()
             }
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 
@@ -1168,6 +1176,11 @@ class MainActivity : Activity() {
                 btnDiscoverable.isEnabled = false
                 btnDiscoverable.alpha = 0.55f
             }
+            BtActionButtonMode.RETRY_HID -> {
+                btnDiscoverable.text = getString(R.string.btn_retry_hid)
+                btnDiscoverable.isEnabled = true
+                btnDiscoverable.alpha = 1.0f
+            }
             BtActionButtonMode.TURN_ON_BT -> {
                 btnDiscoverable.text = getString(R.string.hero_action_turn_on_bt)
                 btnDiscoverable.isEnabled = true
@@ -1244,6 +1257,14 @@ class MainActivity : Activity() {
             BtBadgeMode.READY_TO_PAIR -> {
                 tvBtBroadcastName.text = getString(R.string.bt_verified_identity_fmt, identityName)
                 tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
+            }
+            BtBadgeMode.BT_OFF -> {
+                tvBtBroadcastName.text = getString(R.string.bt_broadcast_name_off)
+                tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.status_amber))
+            }
+            BtBadgeMode.HID_ERROR -> {
+                tvBtBroadcastName.text = getString(R.string.bt_broadcast_name_hid_error)
+                tvBtBroadcastName.setTextColor(ContextCompat.getColor(this, R.color.status_red))
             }
             BtBadgeMode.BROADCAST_NAME_MATCHED -> {
                 tvBtBroadcastName.text = "Broadcast Name: $adapterName"
@@ -1590,6 +1611,12 @@ class MainActivity : Activity() {
             BtActionButtonMode.PREPARING_HID -> {
                 armAutoBtPipeline()
                 Toast.makeText(this, "Preparing Bluetooth HID controller…", Toast.LENGTH_SHORT).show()
+                return
+            }
+            BtActionButtonMode.RETRY_HID -> {
+                armAutoBtPipeline()
+                hidService?.retryHidRegistration()
+                Toast.makeText(this, "Retrying Bluetooth HID registration…", Toast.LENGTH_SHORT).show()
                 return
             }
             BtActionButtonMode.TURN_ON_BT -> {

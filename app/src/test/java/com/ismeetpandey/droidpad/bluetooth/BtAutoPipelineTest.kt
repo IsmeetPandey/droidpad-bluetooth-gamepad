@@ -288,5 +288,31 @@ class BtAutoPipelineTest {
                 guideHealth = BtIdentityHealth.APPLYING
             )
         )
+        assertEquals(
+            BtActionButtonMode.RETRY_HID,
+            BtAutoPipeline.resolveDiscoverableButtonMode(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hidState = HidConnectionState.ERROR,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER
+            )
+        )
+        assertEquals(
+            BtBadgeMode.BT_OFF,
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = HidConnectionState.BT_DISABLED,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                isNameSpoofed = true,
+                adapterName = "Xbox Wireless Controller"
+            )
+        )
+        assertEquals(
+            BtBadgeMode.HID_ERROR,
+            BtAutoPipeline.resolveBroadcastBadgeMode(
+                hidState = HidConnectionState.ERROR,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                isNameSpoofed = true,
+                adapterName = "Xbox Wireless Controller"
+            )
+        )
     }
 }

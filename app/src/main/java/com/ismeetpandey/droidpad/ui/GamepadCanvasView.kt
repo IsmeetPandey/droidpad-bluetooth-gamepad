@@ -22,6 +22,7 @@ import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.HidDescriptors
 import com.ismeetpandey.droidpad.hid.InputMath
 import com.ismeetpandey.droidpad.hid.LayoutInputOptimizer
+import com.ismeetpandey.droidpad.hid.PointerSlotSanitizer
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.wifi.WifiConnectionState
 import kotlin.math.abs
@@ -326,6 +327,10 @@ class GamepadCanvasView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun forceEmitCurrentState() {
+        emitStateIfChanged(force = true)
+    }
+
     fun resetAllInputsAndNotify() {
         clearAllPointers()
         resetTouchInputs()
@@ -360,6 +365,13 @@ class GamepadCanvasView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         clearAllPointers()
         resetTouchInputs()
+        extGyroLeftX = 0f
+        extGyroRightX = 0f
+        extGyroRightY = 0f
+        extKeyButtonsMask = 0
+        extKeyLeftTrigger = 0f
+        extKeyRightTrigger = 0f
+        emitStateIfChanged(force = true)
         super.onDetachedFromWindow()
     }
 
@@ -1011,7 +1023,7 @@ class GamepadCanvasView @JvmOverloads constructor(
                 if (!x.isFinite() || !y.isFinite()) return true
 
                 hitTest(x, y)
-                if (hitZone != ZONE_NONE) {
+                if (hitZone != ZONE_NONE && (!isSinglePointerZone(hitZone) || countActivePointersForZone(hitZone) == 0)) {
                     val slot = allocatePointerSlot(pointerId)
                     if (slot >= 0) {
                         pointerZones[slot] = hitZone
@@ -1060,14 +1072,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 var needsButtonMaskRebuild = false
-                var prunedMissingSlots = false
-                for (slot in 0 until MAX_POINTERS) {
-                    val pid = pointerIds[slot]
-                    if (pid != -1 && event.findPointerIndex(pid) < 0) {
-                        clearPointerSlot(slot)
-                        prunedMissingSlots = true
-                    }
-                }
+                val prunedMissingSlots = pruneOrphanedPointers(event) > 0
                 for (p in 0 until event.pointerCount) {
                     val pointerId = event.getPointerId(p)
                     val slot = findPointerSlot(pointerId)
@@ -1113,6 +1118,8 @@ class GamepadCanvasView @JvmOverloads constructor(
                         activeLeftAnchorY = restLeftCenterY
                         activeRightAnchorX = restRightCenterX
                         activeRightAnchorY = restRightCenterY
+                        emitStateIfChanged(force = false)
+                        invalidate()
                     }
                     return true
                 }
@@ -1125,6 +1132,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
                 val x = event.getX(idx)
                 val y = event.getY(idx)
+                var hudTriggered = false
                 if (x.isFinite() && y.isFinite()) {
                     when (removedZone) {
                         ZONE_HUD_CONN -> if (hudConnRect.contains(x, y)) {
@@ -1136,12 +1144,12 @@ class GamepadCanvasView @JvmOverloads constructor(
                         ZONE_HUD_GYRO_RECENTER -> if (gyroMode != GyroMode.OFF && hudGyroRecenterRect.contains(x, y)) {
                             performClick()
                             onGyroRecenterRequested?.invoke()
-                            return true
+                            hudTriggered = true
                         }
                         ZONE_HUD_GYRO -> if (hudGyroRect.contains(x, y)) {
                             performClick()
                             onGyroCycleRequested?.invoke()
-                            return true
+                            hudTriggered = true
                         }
                         ZONE_HUD_SETTINGS -> if (hudSettingsRect.contains(x, y)) {
                             resetAllInputsAndNotify()
@@ -1165,13 +1173,13 @@ class GamepadCanvasView @JvmOverloads constructor(
                     activeRightAnchorX = restRightCenterX
                     activeRightAnchorY = restRightCenterY
                 } else {
-                    for (s in 0 until MAX_POINTERS) {
-                        val pid = pointerIds[s]
-                        if (pid != -1 && event.findPointerIndex(pid) < 0) {
-                            clearPointerSlot(s)
-                        }
-                    }
+                    pruneOrphanedPointers(event)
                     recomputeFromActivePointers(event, skipPointerId = pointerId)
+                }
+                if (hudTriggered) {
+                    emitStateIfChanged(force = false)
+                    invalidate()
+                    return true
                 }
             }
 
@@ -1587,6 +1595,22 @@ class GamepadCanvasView @JvmOverloads constructor(
         return count
     }
 
+    private fun isSinglePointerZone(zone: Int): Boolean =
+        zone == ZONE_LEFT_STICK ||
+            zone == ZONE_RIGHT_STICK ||
+            zone == ZONE_DPAD ||
+            zone == ZONE_STEERING_WHEEL ||
+            zone == ZONE_ANALOG_LEFT ||
+            zone == ZONE_ANALOG_RIGHT
+
+    private fun pruneOrphanedPointers(event: MotionEvent): Int {
+        val count = event.pointerCount
+        val liveIds = IntArray(count) { idx -> event.getPointerId(idx) }
+        return PointerSlotSanitizer.pruneMissing(pointerIds, liveIds) { slot ->
+            clearPointerSlot(slot)
+        }
+    }
+
     private fun clearPointerSlot(slot: Int) {
         pointerIds[slot] = -1
         pointerZones[slot] = ZONE_NONE
@@ -1596,6 +1620,8 @@ class GamepadCanvasView @JvmOverloads constructor(
         pointerLastX[slot] = 0f
         pointerLastY[slot] = 0f
         pointerMovedBeyondSlop[slot] = false
+        wheelAnchorAngleRad[slot] = 0f
+        lastWheelHapticBucket[slot] = 0
     }
 
     private fun clearAllPointers() {

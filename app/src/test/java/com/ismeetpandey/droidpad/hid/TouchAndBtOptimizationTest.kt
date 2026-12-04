@@ -70,4 +70,17 @@ class TouchAndBtOptimizationTest {
         assertTrue(slots[0] == 10)
         assertTrue(slots[1] == -1)
     }
+
+    @Test
+    fun pointerSlotSanitizerInvokesSlotResetCallbackForEachPrunedSlot() {
+        val slots = intArrayOf(4, 9, -1, 12)
+        val liveIds = intArrayOf(9)
+        val cleared = mutableListOf<Int>()
+
+        val prunedCount = PointerSlotSanitizer.pruneMissing(slots, liveIds) { slot ->
+            cleared.add(slot)
+        }
+        assertTrue(prunedCount == 2)
+        assertTrue(cleared == listOf(0, 3))
+    }
 }
