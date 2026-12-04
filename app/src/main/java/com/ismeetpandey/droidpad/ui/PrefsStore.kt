@@ -4,6 +4,7 @@ import android.content.Context
 import com.ismeetpandey.droidpad.hid.ControlLayout
 import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.GyroMode
+import com.ismeetpandey.droidpad.hid.HidInputMode
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 
@@ -26,6 +27,10 @@ class PrefsStore(context: Context) {
     var gyroMode: GyroMode
         get() = GyroMode.fromId(prefs.getString("gyro_mode", GyroMode.OFF.id))
         set(value) = prefs.edit().putString("gyro_mode", value.id).apply()
+
+    var hidInputMode: HidInputMode
+        get() = HidInputMode.fromId(prefs.getString("hid_input_mode", HidInputMode.GAMEPAD.id))
+        set(value) = prefs.edit().putString("hid_input_mode", value.id).apply()
 
     var gyroSensitivityPercent: Int
         get() = prefs.getInt("gyro_sens_pct", 100).coerceIn(50, 200)

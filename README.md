@@ -1,4 +1,4 @@
-# DroidPad v3.0.1 — Console Flagship Dark Bluetooth HID Gamepad & Universal XInput Bridge
+# DroidPad v3.1.0 — Universal 4-in-1 Bluetooth HID (Gamepad + Keyboard + Mouse + Media) & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,18 +15,27 @@
 
 ---
 
-## Downloads (v3.0.1)
+## Downloads (v3.1.0)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v3.0.1-release.apk`](release/DroidPad-HID-v3.0.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Zero-drop BT HID dispatch + auto channel recovery, non-overlapping Pro Stick/ABXY layout, unsigned `0..254` (`127`-centered) 5-axis HID descriptor, cold BT-already-ON guard, and Console Flagship Dark UI/UX + GPU shaders. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.0-release.apk`](release/DroidPad-HID-v3.1.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Universal **4-in-1 Composite Bluetooth HID** (`Report ID 1: Gamepad`, `Report ID 2: Keyboard`, `Report ID 3: Mouse + Wheel`, `Report ID 4: Consumer Media`), 1-tap `Mode: Pad / K+M / Desk` HUD toggle to work in **every** game, desktop app, browser, and TV with zero PC software, plus non-overlapping Pro layout & wedged BT channel recovery. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
+
+## What's New in v3.1.0 (Universal 4-in-1 Composite Bluetooth HID — Works Everywhere Without Extra Setup)
+
+- **4-in-1 Composite Bluetooth HID Descriptor (`HidDescriptors`, `HidInputMode`, `CompositeHidMapper`, `HidGamepadService`):** Registers a byte-aligned multi-collection Bluetooth HID device (`SUBCLASS1_COMBO`) with **Report ID 1 (Gamepad, 9B)**, **Report ID 2 (NKRO Keyboard + LEDs, 8B)**, **Report ID 3 (Relative Mouse + Scroll Wheel, 4B)**, and **Report ID 4 (Consumer Media Control, 2B)** so one Bluetooth pairing enumerates native **Controller + Keyboard + Mouse + Media Remote** across Windows, macOS, Linux, Android TV, and iPadOS with zero extra PC drivers.
+- **1-Tap In-Game `Mode: Pad / K+M / Desk` Pill (`GamepadCanvasView`, `GamepadActivity`):**
+  - **`Pad` (Standard Gamepad):** 16 buttons + Hat + 5 centered `0..254` axes for DirectInput, HTML5 Gamepad API, emulators, Steam, and Xbox 360 Bridge.
+  - **`K+M` (PC Key + Mouse):** Left Stick = `W/A/S/D`, Right Stick / Gyro = smooth `62.5 Hz` hardware Mouse Aim (`dx/dy`), `R2/L2` = Left/Right Click, `A` = `Space`, `B` = `C`, `X` = `R`, `Y` = `F`, `L1/R1` = `Q/E`, `L3` = `Shift`, `D-Pad` = Arrows — works immediately in keyboard+mouse PC and browser games with zero PC software.
+  - **`Desk` (Desktop, Browser & Media Remote):** Right Stick = Mouse Pointer, `A/B` = Left/Right Click, `L1/R1` = Mouse Scroll Wheel, `X` = Play/Pause, `Y` = Fullscreen (`F`), `L2/R2` = Volume `-/+`, `Select/Start` = Back / Escape.
+  *(Forget & re-pair DroidPad once in Windows Bluetooth Settings so Windows enumerates all 4 HID collections cleanly.)*
 
 ## What's New in v3.0.1 (Mid-Game Connection Drop Fix & Right Stick Clearance)
 

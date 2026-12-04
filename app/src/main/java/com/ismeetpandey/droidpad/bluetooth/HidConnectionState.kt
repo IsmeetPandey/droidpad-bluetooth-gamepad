@@ -2,6 +2,7 @@ package com.ismeetpandey.droidpad.bluetooth
 
 import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.DiscoveredHost
+import com.ismeetpandey.droidpad.hid.HidInputMode
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.wifi.WifiConnectionState
@@ -41,6 +42,7 @@ data class HidServiceSnapshot(
     val reportHz: Int = 0,
     val errorMessage: String? = null,
     val transportMode: TransportMode = TransportMode.BLUETOOTH_HID,
+    val hidInputMode: HidInputMode = HidInputMode.GAMEPAD,
     val wifiState: WifiConnectionState = WifiConnectionState.IDLE,
     val discoveredWifiHosts: List<DiscoveredHost> = emptyList(),
     val connectedWifiHost: DiscoveredHost? = null,

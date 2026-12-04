@@ -35,11 +35,13 @@ import com.ismeetpandey.droidpad.hid.ControllerProfile
 import com.ismeetpandey.droidpad.hid.DiscoveredHost
 import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.HidDescriptors
+import com.ismeetpandey.droidpad.hid.HidInputMode
 import com.ismeetpandey.droidpad.hid.HidReportEncoder
 import com.ismeetpandey.droidpad.hid.LaunchFlowDecider
 import com.ismeetpandey.droidpad.hid.RumbleFeedback
 import com.ismeetpandey.droidpad.hid.ServiceStopAction
 import com.ismeetpandey.droidpad.hid.BtReportPacer
+import com.ismeetpandey.droidpad.hid.CompositeHidMapper
 import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.hid.WifiXInputProtocol
 import com.ismeetpandey.droidpad.ui.PrefsStore
@@ -122,6 +124,20 @@ class HidGamepadService : Service() {
     private lateinit var rumbleController: RumbleController
 
     private var transportMode: TransportMode = TransportMode.BLUETOOTH_HID
+
+    @Volatile
+    private var hidInputMode: HidInputMode = HidInputMode.GAMEPAD
+    private val compositeMapper = CompositeHidMapper()
+    private val keyboardTxBuffer = ByteArray(HidDescriptors.KEYBOARD_REPORT_BYTE_LENGTH)
+    private val lastKeyboardBuffer = ByteArray(HidDescriptors.KEYBOARD_REPORT_BYTE_LENGTH)
+    private val mouseTxBuffer = ByteArray(HidDescriptors.MOUSE_REPORT_BYTE_LENGTH)
+    private val lastMouseBuffer = ByteArray(HidDescriptors.MOUSE_REPORT_BYTE_LENGTH)
+    private val consumerTxBuffer = ByteArray(HidDescriptors.CONSUMER_REPORT_BYTE_LENGTH)
+    private val lastConsumerBuffer = ByteArray(HidDescriptors.CONSUMER_REPORT_BYTE_LENGTH)
+    private var lastCompositeState: GamepadState = GamepadState()
+    private var lastCompositeDeadzone: Float = 0.12f
+    private var lastCompositeScrollTickElapsedMs: Long = 0L
+    private var lastCompositeMouseTickElapsedMs: Long = 0L
 
     @Volatile
     private var spoofControllerNameEnabled: Boolean = true
@@ -211,6 +227,24 @@ class HidGamepadService : Service() {
         if (isDestroyed) return@Runnable
         synchronized(reportLock) {
             dispatchTxBufferLocked(forceFlush = true)
+        }
+    }
+
+    private val compositeMotionRunnable = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            val modeSnapshot = hidInputMode
+            if (modeSnapshot == HidInputMode.GAMEPAD || transportMode != TransportMode.BLUETOOTH_HID) return
+            val canSend = synchronized(stateLock) { stateMachine.canSendReports() }
+            if (!canSend) return
+            val keepRunning: Boolean
+            synchronized(reportLock) {
+                dispatchCompositeReportsLocked(lastCompositeState, lastCompositeDeadzone, fromTimerTick = true)
+                keepRunning = compositeMapper.hasContinuousMotion(modeSnapshot, lastCompositeState, lastCompositeDeadzone)
+            }
+            if (keepRunning && !isDestroyed) {
+                mainHandler.postDelayed(this, 16L)
+            }
         }
     }
 
@@ -713,18 +747,24 @@ class HidGamepadService : Service() {
             }
 
             val reportId = id.toInt() and 0xFF
-            if (reportId != HidDescriptors.REPORT_ID && reportId != 0) {
+            val expectedLen = HidDescriptors.inputReportLengthForId(reportId)
+            if (expectedLen == null) {
                 reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
                 return
             }
 
-            val copyLen = if (bufferSize in 1 until HidDescriptors.REPORT_BYTE_LENGTH) {
+            val copyLen = if (bufferSize in 1 until expectedLen) {
                 bufferSize
             } else {
-                HidDescriptors.REPORT_BYTE_LENGTH
+                expectedLen
             }
             val payload = synchronized(lastReportLock) {
-                lastReportBuffer.copyOf(copyLen)
+                when (reportId) {
+                    HidDescriptors.REPORT_ID_KEYBOARD -> lastKeyboardBuffer.copyOf(copyLen)
+                    HidDescriptors.REPORT_ID_MOUSE -> lastMouseBuffer.copyOf(copyLen)
+                    HidDescriptors.REPORT_ID_CONSUMER -> lastConsumerBuffer.copyOf(copyLen)
+                    else -> lastReportBuffer.copyOf(copyLen)
+                }
             }
 
             val replyId = HidStateMachine.resolveGetReportReplyId(id)
@@ -744,6 +784,11 @@ class HidGamepadService : Service() {
                 target = device ?: activeDevice
             }
             if (proxy == null || target == null || !hasBluetoothConnectPermission()) return
+            val reportId = id.toInt() and 0xFF
+            if (type == BluetoothHidDevice.REPORT_TYPE_OUTPUT && reportId == HidDescriptors.REPORT_ID_KEYBOARD) {
+                reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+                return
+            }
             reportErrorSafely(proxy, target, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
         }
 
@@ -781,6 +826,7 @@ class HidGamepadService : Service() {
         spoofControllerNameEnabled = prefs.spoofControllerNameEnabled
         synchronized(stateLock) {
             transportMode = prefs.transportMode
+            hidInputMode = prefs.hidInputMode
             desiredProfile = prefs.effectiveProfile()
             rumbleEnabled = prefs.rumbleEnabled
             stateMachine = HidStateMachine(desiredProfile)
@@ -982,6 +1028,7 @@ class HidGamepadService : Service() {
         mainHandler.removeCallbacks(boundedProbeStopRunnable)
         mainHandler.removeCallbacks(btKeepaliveRunnable)
         mainHandler.removeCallbacks(btTrailingFlushRunnable)
+        mainHandler.removeCallbacks(compositeMotionRunnable)
         if (::wifiDiscovery.isInitialized) {
             wifiDiscovery.stop()
         }
@@ -1174,6 +1221,7 @@ class HidGamepadService : Service() {
             reportHz = currentHz,
             errorMessage = activeError,
             transportMode = transportMode,
+            hidInputMode = hidInputMode,
             wifiState = wifiStateMachine.state,
             discoveredWifiHosts = wifiStateMachine.discoveredHosts,
             connectedWifiHost = wifiStateMachine.connectedHost,
@@ -1401,6 +1449,7 @@ class HidGamepadService : Service() {
         mainHandler.removeCallbacks(boundedProbeStopRunnable)
         mainHandler.removeCallbacks(btKeepaliveRunnable)
         mainHandler.removeCallbacks(btTrailingFlushRunnable)
+        mainHandler.removeCallbacks(compositeMotionRunnable)
         if (::prefs.isInitialized) {
             prefs.lastVerifiedBtSpoofName = null
         }
@@ -2084,6 +2133,18 @@ class HidGamepadService : Service() {
         updateNotification()
     }
 
+    fun setHidInputMode(mode: HidInputMode) {
+        if (isDestroyed || hidInputMode == mode) return
+        hidInputMode = mode
+        mainHandler.removeCallbacks(compositeMotionRunnable)
+        synchronized(reportLock) {
+            compositeMapper.reset()
+            lastCompositeState = GamepadState()
+        }
+        sendEmptyReport()
+        notifyListeners()
+    }
+
     fun sendGamepadState(state: GamepadState, deadzone: Float) {
         val mode = synchronized(stateLock) { transportMode }
         if (mode == TransportMode.WIFI_XINPUT) {
@@ -2093,9 +2154,21 @@ class HidGamepadService : Service() {
             }
             return
         }
-        synchronized(reportLock) {
-            HidReportEncoder.encodeInto(state, deadzone, txBuffer)
-            dispatchTxBufferLocked()
+        if (hidInputMode == HidInputMode.GAMEPAD) {
+            synchronized(reportLock) {
+                HidReportEncoder.encodeInto(state, deadzone, txBuffer)
+                dispatchTxBufferLocked()
+            }
+        } else {
+            synchronized(reportLock) {
+                lastCompositeState = state
+                lastCompositeDeadzone = deadzone
+                dispatchCompositeReportsLocked(state, deadzone, fromTimerTick = false)
+            }
+            mainHandler.removeCallbacks(compositeMotionRunnable)
+            if (compositeMapper.hasContinuousMotion(hidInputMode, state, deadzone)) {
+                mainHandler.postDelayed(compositeMotionRunnable, 16L)
+            }
         }
     }
 
@@ -2108,10 +2181,88 @@ class HidGamepadService : Service() {
             }
             return
         }
+        mainHandler.removeCallbacks(compositeMotionRunnable)
         synchronized(reportLock) {
+            compositeMapper.reset()
+            lastCompositeState = GamepadState()
             System.arraycopy(emptyReportBytes, 0, txBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
             dispatchTxBufferLocked()
+            keyboardTxBuffer.fill(0)
+            mouseTxBuffer.fill(0)
+            consumerTxBuffer.fill(0)
+            sendSubReportIfChangedLocked(HidDescriptors.REPORT_ID_KEYBOARD, keyboardTxBuffer, lastKeyboardBuffer, forceSend = true)
+            sendSubReportIfChangedLocked(HidDescriptors.REPORT_ID_MOUSE, mouseTxBuffer, lastMouseBuffer, forceSend = true)
+            sendSubReportIfChangedLocked(HidDescriptors.REPORT_ID_CONSUMER, consumerTxBuffer, lastConsumerBuffer, forceSend = true)
         }
+    }
+
+    private fun dispatchCompositeReportsLocked(
+        state: GamepadState,
+        deadzone: Float,
+        fromTimerTick: Boolean
+    ) {
+        val nowMs = SystemClock.elapsedRealtime()
+        val allowScroll = !fromTimerTick || (nowMs - lastCompositeScrollTickElapsedMs) >= 90L
+        compositeMapper.encode(
+            mode = hidInputMode,
+            state = state,
+            deadzone = deadzone,
+            allowScrollTick = allowScroll,
+            outKeyboard = keyboardTxBuffer,
+            outMouse = mouseTxBuffer,
+            outConsumer = consumerTxBuffer
+        )
+        if (mouseTxBuffer[3].toInt() != 0) {
+            lastCompositeScrollTickElapsedMs = nowMs
+        }
+        sendSubReportIfChangedLocked(HidDescriptors.REPORT_ID_KEYBOARD, keyboardTxBuffer, lastKeyboardBuffer, forceSend = false)
+        sendSubReportIfChangedLocked(HidDescriptors.REPORT_ID_CONSUMER, consumerTxBuffer, lastConsumerBuffer, forceSend = false)
+
+        val hasRelMouseMove = mouseTxBuffer[1].toInt() != 0 || mouseTxBuffer[2].toInt() != 0 || mouseTxBuffer[3].toInt() != 0
+        val mouseButtonsChanged = mouseTxBuffer[0] != lastMouseBuffer[0]
+        val elapsedMouseMs = nowMs - lastCompositeMouseTickElapsedMs
+        val sendMouse = mouseButtonsChanged || (hasRelMouseMove && (!fromTimerTick || elapsedMouseMs >= 14L)) ||
+            (!hasRelMouseMove && (lastMouseBuffer[1].toInt() != 0 || lastMouseBuffer[2].toInt() != 0 || lastMouseBuffer[3].toInt() != 0))
+        if (sendMouse) {
+            if (sendSubReportIfChangedLocked(HidDescriptors.REPORT_ID_MOUSE, mouseTxBuffer, lastMouseBuffer, forceSend = hasRelMouseMove)) {
+                lastCompositeMouseTickElapsedMs = nowMs
+            }
+        }
+    }
+
+    private fun sendSubReportIfChangedLocked(
+        reportId: Int,
+        nextBuf: ByteArray,
+        lastBuf: ByteArray,
+        forceSend: Boolean
+    ): Boolean {
+        if (!forceSend && nextBuf.contentEquals(lastBuf)) return false
+        val proxy: BluetoothHidDevice?
+        val target: BluetoothDevice?
+        val canSend: Boolean
+        synchronized(stateLock) {
+            proxy = hidProxy
+            target = activeDevice
+            canSend = transportMode == TransportMode.BLUETOOTH_HID && stateMachine.canSendReports()
+        }
+        if (proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) return false
+        val payloadCopy = nextBuf.copyOf()
+        val sent = try {
+            proxy.sendReport(target, reportId, payloadCopy)
+        } catch (_: SecurityException) {
+            false
+        }
+        if (sent) {
+            synchronized(lastReportLock) {
+                System.arraycopy(payloadCopy, 0, lastBuf, 0, payloadCopy.size)
+            }
+            btConsecutiveSendFailures.set(0)
+            wedgedRecoveryAttempts = 0
+            reportCounter.incrementAndGet()
+        } else {
+            onBtSendFailed(proxy, target)
+        }
+        return sent
     }
 
     private fun dispatchTxBufferLocked(forceFlush: Boolean = false) {
@@ -2316,6 +2467,9 @@ class HidGamepadService : Service() {
         lastBtDispatchNanos = 0L
         synchronized(lastReportLock) {
             System.arraycopy(emptyReportBytes, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
+            lastKeyboardBuffer.fill(0)
+            lastMouseBuffer.fill(0)
+            lastConsumerBuffer.fill(0)
         }
     }
 
@@ -2551,7 +2705,7 @@ class HidGamepadService : Service() {
             profile.sdpName,
             profile.sdpDescription,
             profile.sdpProvider,
-            BluetoothHidDevice.SUBCLASS2_GAMEPAD,
+            BluetoothHidDevice.SUBCLASS1_COMBO,
             HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
         )
         val qosOut = if (nullQosAttempt) {

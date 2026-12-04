@@ -22,11 +22,13 @@ class HidDescriptorsTest {
     }
 
     @Test
-    fun descriptor_declaresExactly72InputBitsFor9ByteReport() {
+    fun descriptor_declaresCompositeReportIdsWithByteAlignedLengths() {
         val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
         var reportSize = 0
         var reportCount = 0
-        var totalInputBits = 0
+        var currentReportId = 0
+        val inputBitsByReportId = mutableMapOf<Int, Int>()
+        val outputBitsByReportId = mutableMapOf<Int, Int>()
         var i = 0
         while (i < d.size) {
             val prefix = d[i].toInt() and 0xFF
@@ -40,19 +42,30 @@ class HidDescriptorsTest {
                 value = value or ((d[i + 1 + b].toInt() and 0xFF) shl (8 * b))
             }
 
-            if (type == 1 && tag == 7) reportSize = value       // Report Size
-            if (type == 1 && tag == 9) reportCount = value      // Report Count
-            if (type == 0 && tag == 8) totalInputBits += reportSize * reportCount // Input
+            if (type == 1 && tag == 8) currentReportId = value // Report ID
+            if (type == 1 && tag == 7) reportSize = value      // Report Size
+            if (type == 1 && tag == 9) reportCount = value     // Report Count
+            if (type == 0 && tag == 8) {                       // Input
+                inputBitsByReportId[currentReportId] = (inputBitsByReportId[currentReportId] ?: 0) + reportSize * reportCount
+            }
+            if (type == 0 && tag == 9) {                       // Output
+                outputBitsByReportId[currentReportId] = (outputBitsByReportId[currentReportId] ?: 0) + reportSize * reportCount
+            }
 
             i += 1 + dataLen
         }
-        assertEquals(72, totalInputBits)
-        assertEquals(HidDescriptors.REPORT_BYTE_LENGTH * 8, totalInputBits)
+        assertEquals(72, inputBitsByReportId[HidDescriptors.REPORT_ID_GAMEPAD])
+        assertEquals(64, inputBitsByReportId[HidDescriptors.REPORT_ID_KEYBOARD])
+        assertEquals(8, outputBitsByReportId[HidDescriptors.REPORT_ID_KEYBOARD])
+        assertEquals(32, inputBitsByReportId[HidDescriptors.REPORT_ID_MOUSE])
+        assertEquals(16, inputBitsByReportId[HidDescriptors.REPORT_ID_CONSUMER])
+        assertEquals(HidDescriptors.REPORT_BYTE_LENGTH * 8, inputBitsByReportId[HidDescriptors.REPORT_ID_GAMEPAD])
     }
 
     @Test
     fun descriptor_usesUnsigned0To254AxesCenteredAt127WithMatchingPhysicalBounds() {
         val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
+        var currentReportId = 0
         var logicalMin = 0
         var logicalMax = 0
         var physicalMin = 0
@@ -79,22 +92,25 @@ class HidDescriptorsTest {
                 else -> value
             }
 
-            if (type == 1 && tag == 1) logicalMin = signedValue // Logical Minimum
-            if (type == 1 && tag == 2) logicalMax = signedValue // Logical Maximum
-            if (type == 1 && tag == 3) physicalMin = signedValue // Physical Minimum
-            if (type == 1 && tag == 4) physicalMax = signedValue // Physical Maximum
-            if (type == 2 && tag == 0 && value == 0x35) hasCenteredRightStickY = true // Usage Rz (DirectInput)
-            if (type == 2 && tag == 0 && value == 0x33) hasChromiumRightStickY = true // Usage Rx (Chromium axes[3])
-            if (type == 0 && tag == 8 && (value and 0x01) == 0) { // Input Data
-                if (logicalMin == 0 && logicalMax == 255) {
-                    hasUnipolarDataInput = true
-                }
-                if (hasCenteredRightStickY || hasChromiumRightStickY) {
-                    analogDataFound = true
-                    assertEquals("Analog axes must use LogicalMin=0", 0, logicalMin)
-                    assertEquals("Analog axes must use LogicalMax=254", 254, logicalMax)
-                    assertEquals("Analog axes must use PhysicalMin=0", 0, physicalMin)
-                    assertEquals("Analog axes must use PhysicalMax=254", 254, physicalMax)
+            if (type == 1 && tag == 8) currentReportId = value      // Report ID
+            if (type == 1 && tag == 1) logicalMin = signedValue     // Logical Minimum
+            if (type == 1 && tag == 2) logicalMax = signedValue     // Logical Maximum
+            if (type == 1 && tag == 3) physicalMin = signedValue    // Physical Minimum
+            if (type == 1 && tag == 4) physicalMax = signedValue    // Physical Maximum
+            if (currentReportId == HidDescriptors.REPORT_ID_GAMEPAD) {
+                if (type == 2 && tag == 0 && value == 0x35) hasCenteredRightStickY = true // Usage Rz (DirectInput)
+                if (type == 2 && tag == 0 && value == 0x33) hasChromiumRightStickY = true // Usage Rx (Chromium axes[3])
+                if (type == 0 && tag == 8 && (value and 0x01) == 0) { // Input Data
+                    if (logicalMin == 0 && logicalMax == 255) {
+                        hasUnipolarDataInput = true
+                    }
+                    if (hasCenteredRightStickY || hasChromiumRightStickY) {
+                        analogDataFound = true
+                        assertEquals("Analog axes must use LogicalMin=0", 0, logicalMin)
+                        assertEquals("Analog axes must use LogicalMax=254", 254, logicalMax)
+                        assertEquals("Analog axes must use PhysicalMin=0", 0, physicalMin)
+                        assertEquals("Analog axes must use PhysicalMax=254", 254, physicalMax)
+                    }
                 }
             }
             i += 1 + dataLen

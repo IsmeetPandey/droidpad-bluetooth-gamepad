@@ -40,6 +40,7 @@ import com.ismeetpandey.droidpad.bluetooth.HidServiceSnapshot
 import com.ismeetpandey.droidpad.hid.GamepadButtons
 import com.ismeetpandey.droidpad.hid.GyroMath
 import com.ismeetpandey.droidpad.hid.GyroMode
+import com.ismeetpandey.droidpad.hid.HidInputMode
 import com.ismeetpandey.droidpad.ui.GamepadCanvasView
 import com.ismeetpandey.droidpad.ui.PrefsStore
 import com.ismeetpandey.droidpad.ui.WirelessConnectionOverlay
@@ -100,6 +101,8 @@ class GamepadActivity : Activity(), SensorEventListener {
                     lastWifiPort = prefs.lastWifiPort,
                     lastWifiName = prefs.lastWifiName
                 )
+                svc.setHidInputMode(prefs.hidInputMode)
+                canvasView.setHidInputMode(prefs.hidInputMode)
                 canvasView.forceEmitCurrentState()
             }
         }
@@ -130,6 +133,7 @@ class GamepadActivity : Activity(), SensorEventListener {
             setDeadzone(prefs.deadzoneFraction())
             setFloatingSticksEnabled(prefs.floatingSticksEnabled)
             setGyroMode(prefs.gyroMode)
+            setHidInputMode(prefs.hidInputMode)
 
             onStateChanged = { state ->
                 hidService?.sendGamepadState(state, 0f)
@@ -142,6 +146,13 @@ class GamepadActivity : Activity(), SensorEventListener {
                 clearExternalInputs()
                 canvasView.resetAllInputsAndNotify()
                 connectionOverlay.open()
+            }
+            onInputModeCycleRequested = {
+                val next = HidInputMode.next(prefs.hidInputMode)
+                prefs.hidInputMode = next
+                canvasView.setHidInputMode(next)
+                hidService?.setHidInputMode(next)
+                Toast.makeText(this@GamepadActivity, next.displayLabel, Toast.LENGTH_SHORT).show()
             }
             onGyroCycleRequested = {
                 val next = GyroMode.next(prefs.gyroMode)
@@ -325,6 +336,8 @@ class GamepadActivity : Activity(), SensorEventListener {
         canvasView.setDeadzone(prefs.deadzoneFraction())
         canvasView.setFloatingSticksEnabled(prefs.floatingSticksEnabled)
         canvasView.setGyroMode(prefs.gyroMode)
+        canvasView.setHidInputMode(prefs.hidInputMode)
+        hidService?.setHidInputMode(prefs.hidInputMode)
         connectionOverlay.syncFromPrefs()
     }
 

@@ -22,6 +22,7 @@ import com.ismeetpandey.droidpad.hid.GamepadState
 import com.ismeetpandey.droidpad.hid.GyroMath
 import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.HidDescriptors
+import com.ismeetpandey.droidpad.hid.HidInputMode
 import com.ismeetpandey.droidpad.hid.InputMath
 import com.ismeetpandey.droidpad.hid.LayoutInputOptimizer
 import com.ismeetpandey.droidpad.hid.PointerSlotSanitizer
@@ -54,6 +55,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         const val ZONE_HUD_GYRO_RECENTER = 10
         const val ZONE_HUD_SETTINGS = 11
         const val ZONE_HUD_EXIT = 12
+        const val ZONE_HUD_INPUT_MODE = 13
 
         const val ICON_RECENTER = "\u21BB"
         const val ICON_SETTINGS = "\u2699"
@@ -85,12 +87,14 @@ class GamepadCanvasView @JvmOverloads constructor(
     var onExitRequested: (() -> Unit)? = null
     var onConnectionHudClicked: (() -> Unit)? = null
     var onGyroCycleRequested: (() -> Unit)? = null
+    var onInputModeCycleRequested: (() -> Unit)? = null
     var onGyroRecenterRequested: (() -> Unit)? = null
     var onSettingsRequested: (() -> Unit)? = null
 
     private var profile: ControllerProfile = ControllerProfile.UNIVERSAL_XBOX
     private var controlLayout: ControlLayout = ControlLayout.PRO_STANDARD
     private var gyroMode: GyroMode = GyroMode.OFF
+    private var hidInputMode: HidInputMode = HidInputMode.GAMEPAD
     private var floatingSticksEnabled: Boolean = true
     private var deadzone: Float = 0.12f
     private var snapshot: HidServiceSnapshot = HidServiceSnapshot()
@@ -154,6 +158,7 @@ class GamepadCanvasView @JvmOverloads constructor(
     private val rightTriggerRect = RectF()
 
     private val hudConnRect = RectF()
+    private val hudInputModeRect = RectF()
     private val hudGyroRect = RectF()
     private val hudGyroRecenterRect = RectF()
     private val hudSettingsRect = RectF()
@@ -313,6 +318,12 @@ class GamepadCanvasView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setHidInputMode(mode: HidInputMode) {
+        if (hidInputMode == mode) return
+        hidInputMode = mode
+        invalidate()
+    }
+
     fun setDeadzone(fraction: Float) {
         deadzone = if (fraction.isFinite()) fraction.coerceIn(0.05f, 0.30f) else 0.12f
         invalidate()
@@ -320,6 +331,7 @@ class GamepadCanvasView @JvmOverloads constructor(
 
     fun updateConnectionHud(newSnapshot: HidServiceSnapshot) {
         snapshot = newSnapshot
+        hidInputMode = newSnapshot.hidInputMode
         if (profile != newSnapshot.activeProfile) {
             profile = newSnapshot.activeProfile
             refreshButtonCaches()
@@ -455,17 +467,19 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         val recenterActive = gyroMode != GyroMode.OFF
         val iconW = hudH * 1.12f
-        val numGaps = if (recenterActive) 4 else 3
+        val numGaps = if (recenterActive) 5 else 4
         val fixedIconsW = iconW * (if (recenterActive) 3 else 2)
-        val flexAvail = (hudTotalWidth - fixedIconsW - hudGap * numGaps).coerceAtLeast(unit * 2.4f)
-        val connW = flexAvail * 0.62f
-        val gyroW = flexAvail - connW
+        val flexAvail = (hudTotalWidth - fixedIconsW - hudGap * numGaps).coerceAtLeast(unit * 2.8f)
+        val connW = flexAvail * 0.48f
+        val modeW = flexAvail * 0.25f
+        val gyroW = flexAvail - connW - modeW
 
-        val totalUsedW = connW + gyroW + fixedIconsW + hudGap * numGaps
+        val totalUsedW = connW + modeW + gyroW + fixedIconsW + hudGap * numGaps
         val startX = (wf - totalUsedW) * 0.5f
 
         hudConnRect.set(startX, topMargin, startX + connW, topMargin + hudH)
-        hudGyroRect.set(hudConnRect.right + hudGap, topMargin, hudConnRect.right + hudGap + gyroW, topMargin + hudH)
+        hudInputModeRect.set(hudConnRect.right + hudGap, topMargin, hudConnRect.right + hudGap + modeW, topMargin + hudH)
+        hudGyroRect.set(hudInputModeRect.right + hudGap, topMargin, hudInputModeRect.right + hudGap + gyroW, topMargin + hudH)
         val nextX: Float
         if (recenterActive) {
             hudGyroRecenterRect.set(
@@ -816,7 +830,26 @@ class GamepadCanvasView @JvmOverloads constructor(
         val connY = hudConnRect.centerY() - (hudTextPaint.descent() + hudTextPaint.ascent()) * 0.5f
         canvas.drawText(hudTextSb, 0, hudTextSb.length, hudConnRect.left + 38f, connY, hudTextPaint)
 
-        // 2) Gyro Mode Pill: [Gyro: Off/Tilt/Aim]
+        // 2) Input Mode Pill: [Mode: Pad / K+M / Desk]
+        canvas.drawRoundRect(hudInputModeRect, 20f, 20f, hudPaint)
+        ringPaint.color = if (hidInputMode != HidInputMode.GAMEPAD) profile.accentColorHex else 0xFF1F293B.toInt()
+        canvas.drawRoundRect(hudInputModeRect, 20f, 20f, ringPaint)
+
+        hudTextSb.setLength(0)
+        hudTextSb.append("Mode: ")
+        hudTextSb.append(hidInputMode.shortLabel)
+
+        hudCenterTextPaint.color = if (hidInputMode != HidInputMode.GAMEPAD) profile.accentColorHex else 0xFFF1F5F9.toInt()
+        hudCenterTextPaint.textSize = baseSize
+        val modeZoneW = (hudInputModeRect.width() - 16f).coerceAtLeast(1f)
+        val modeMeasured = hudCenterTextPaint.measureText(hudTextSb, 0, hudTextSb.length)
+        if (modeMeasured > modeZoneW) {
+            hudCenterTextPaint.textSize = baseSize * (modeZoneW / modeMeasured)
+        }
+        val modeLabelY = hudInputModeRect.centerY() - (hudCenterTextPaint.descent() + hudCenterTextPaint.ascent()) * 0.5f
+        canvas.drawText(hudTextSb, 0, hudTextSb.length, hudInputModeRect.centerX(), modeLabelY, hudCenterTextPaint)
+
+        // 3) Gyro Mode Pill: [Gyro: Off/Tilt/Aim]
         canvas.drawRoundRect(hudGyroRect, 20f, 20f, hudPaint)
         ringPaint.color = if (gyroMode != GyroMode.OFF) profile.secondaryColorHex else 0xFF1F293B.toInt()
         canvas.drawRoundRect(hudGyroRect, 20f, 20f, ringPaint)
@@ -1206,6 +1239,7 @@ class GamepadCanvasView @JvmOverloads constructor(
                             hitZone == ZONE_RIGHT_STICK ||
                             hitZone == ZONE_STEERING_WHEEL ||
                             hitZone == ZONE_HUD_CONN ||
+                            hitZone == ZONE_HUD_INPUT_MODE ||
                             hitZone == ZONE_HUD_GYRO ||
                             hitZone == ZONE_HUD_GYRO_RECENTER ||
                             hitZone == ZONE_HUD_SETTINGS ||
@@ -1296,6 +1330,11 @@ class GamepadCanvasView @JvmOverloads constructor(
                             performClick()
                             onConnectionHudClicked?.invoke()
                             return true
+                        }
+                        ZONE_HUD_INPUT_MODE -> if (hudInputModeRect.contains(x, y)) {
+                            performClick()
+                            onInputModeCycleRequested?.invoke()
+                            hudTriggered = true
                         }
                         ZONE_HUD_GYRO_RECENTER -> if (gyroMode != GyroMode.OFF && hudGyroRecenterRect.contains(x, y)) {
                             performClick()
@@ -1397,6 +1436,10 @@ class GamepadCanvasView @JvmOverloads constructor(
 
         if (hudConnRect.contains(x, y)) {
             hitZone = ZONE_HUD_CONN
+            return
+        }
+        if (hudInputModeRect.contains(x, y)) {
+            hitZone = ZONE_HUD_INPUT_MODE
             return
         }
         if (gyroMode != GyroMode.OFF && hudGyroRecenterRect.contains(x, y)) {
