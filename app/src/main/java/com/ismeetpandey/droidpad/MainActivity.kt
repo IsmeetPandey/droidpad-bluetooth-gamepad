@@ -6,6 +6,8 @@ import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -55,10 +57,14 @@ class MainActivity : Activity() {
     // Hero Telemetry Card
     private lateinit var viewHeroPulseDot: View
     private lateinit var tvHeroTransportBadge: TextView
+    private lateinit var btnOpenTrace: Button
     private lateinit var tvHeroRatePill: TextView
     private lateinit var tvStatusTitle: TextView
     private lateinit var tvStatusDetail: TextView
     private lateinit var btnHeroAction: Button
+    private lateinit var btnInspectAndCopyTrace: Button
+
+    private enum class StepBadgeState { IDLE, ACTIVE, DONE, ERROR }
 
     // Setup Checklist Card & Launch Gate
     private lateinit var tvSetupStep1: TextView
@@ -180,6 +186,12 @@ class MainActivity : Activity() {
                 if (allowInitialBtAutoReconnect) {
                     svc.clearSuppressAutoReconnect()
                     allowInitialBtAutoReconnect = false
+                    if (!intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) &&
+                        prefs.transportMode == TransportMode.BLUETOOTH_HID &&
+                        !prefs.lastBtAddress.isNullOrBlank()
+                    ) {
+                        pendingLaunchOnConnect = true
+                    }
                 }
                 svc.autoConnectIfNeeded(
                     lastBtAddress = prefs.lastBtAddress,
@@ -363,10 +375,12 @@ class MainActivity : Activity() {
     private fun bindViews() {
         viewHeroPulseDot = findViewById(R.id.viewHeroPulseDot)
         tvHeroTransportBadge = findViewById(R.id.tvHeroTransportBadge)
+        btnOpenTrace = findViewById(R.id.btnOpenTrace)
         tvHeroRatePill = findViewById(R.id.tvHeroRatePill)
         tvStatusTitle = findViewById(R.id.tvStatusTitle)
         tvStatusDetail = findViewById(R.id.tvStatusDetail)
         btnHeroAction = findViewById(R.id.btnHeroAction)
+        btnInspectAndCopyTrace = findViewById(R.id.btnInspectAndCopyTrace)
 
         tvSetupStep1 = findViewById(R.id.tvSetupStep1)
         tvSetupStep2 = findViewById(R.id.tvSetupStep2)
@@ -635,9 +649,45 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Retrying Bluetooth HID registration…", Toast.LENGTH_SHORT).show()
         }
 
+        btnOpenTrace.setOnClickListener { showDiagnosticsDialog() }
+        btnInspectAndCopyTrace.setOnClickListener { showDiagnosticsDialog() }
+
         btnLaunchGamepad.setOnClickListener {
             launchGamepad()
         }
+    }
+
+    private fun showDiagnosticsDialog() {
+        val snap = hidService?.getSnapshot() ?: lastSnapshot
+        val report = snap?.diagnosticsReport?.takeIf { it.isNotBlank() }
+            ?: "DroidPad Diagnostics\nService not connected yet. Open setup and try again."
+        val scroll = android.widget.ScrollView(this).apply {
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val textView = TextView(this).apply {
+            text = report
+            typeface = Typeface.MONOSPACE
+            textSize = 11.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setTextIsSelectable(true)
+        }
+        scroll.addView(textView)
+
+        AlertDialog.Builder(this)
+            .setTitle("Live Connection Trace")
+            .setView(scroll)
+            .setPositiveButton(R.string.btn_copy_trace) { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("DroidPad Trace", report))
+                Toast.makeText(this, "Connection trace copied to clipboard", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton(R.string.btn_retry_hid) { _, _ ->
+                hidService?.retryHidRegistration()
+                Toast.makeText(this, "Retrying HID profile registration…", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun syncUiFromPrefs() {
@@ -918,14 +968,22 @@ class MainActivity : Activity() {
         cardBtIdentityGuide.visibility = View.GONE
     }
 
+    private fun applyStepPill(view: TextView, state: StepBadgeState, label: String) {
+        view.text = label
+        val (bgRes, colorRes) = when (state) {
+            StepBadgeState.DONE -> R.drawable.bg_step_done to R.color.accent_emerald
+            StepBadgeState.ACTIVE -> R.drawable.bg_step_active to R.color.status_amber
+            StepBadgeState.ERROR -> R.drawable.bg_step_error to R.color.status_red
+            StepBadgeState.IDLE -> R.drawable.bg_step_idle to R.color.text_secondary
+        }
+        view.setBackgroundResource(bgRes)
+        view.setTextColor(ContextCompat.getColor(this, colorRes))
+    }
+
     private fun updateLaunchGateAndChecklist(snap: HidServiceSnapshot?) {
         val mode = snap?.transportMode ?: prefs.transportMode
         val isWifi = mode == TransportMode.WIFI_XINPUT
         val permsOk = if (isWifi) hasWifiMulticastPermission() else missingBluetoothPermissions().isEmpty()
-        val greenColor = ContextCompat.getColor(this, R.color.accent_emerald)
-        val amberColor = ContextCompat.getColor(this, R.color.status_amber)
-        val redColor = ContextCompat.getColor(this, R.color.status_red)
-        val mutedColor = ContextCompat.getColor(this, R.color.text_secondary)
 
         val canOpen: Boolean
         val hostLabel: String
@@ -936,44 +994,33 @@ class MainActivity : Activity() {
             val step3Ok = wifiState == WifiConnectionState.CONNECTED && connectedHost != null
             hostLabel = connectedHost?.pcName ?: "Windows PC"
 
-            tvSetupStep1.text = if (permsOk) {
-                "✓ Step 1: Wi-Fi network permissions ready"
-            } else {
-                "● Step 1: Grant Wi-Fi permissions"
-            }
-            tvSetupStep1.setTextColor(if (permsOk) greenColor else amberColor)
-
-            tvSetupStep2.text = if (permsOk) {
-                "✓ Step 2: Same-Wi-Fi Xbox 360 UDP bridge mode active"
-            } else {
-                "• Step 2: Waiting for network permission"
-            }
-            tvSetupStep2.setTextColor(if (permsOk) greenColor else mutedColor)
+            applyStepPill(
+                tvSetupStep1,
+                if (permsOk) StepBadgeState.DONE else StepBadgeState.ACTIVE,
+                if (permsOk) "✓ Wi-Fi" else "1 · Perms"
+            )
+            applyStepPill(
+                tvSetupStep2,
+                if (permsOk) StepBadgeState.DONE else StepBadgeState.IDLE,
+                if (permsOk) "✓ Bridge" else "2 · Bridge"
+            )
             btnRetryHidSetup.visibility = View.GONE
 
             when (wifiState) {
-                WifiConnectionState.CONNECTED -> {
-                    tvSetupStep3.text = "✓ Step 3: Connected to $hostLabel (XInput Ready)"
-                    tvSetupStep3.setTextColor(greenColor)
-                }
-                WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING -> {
-                    tvSetupStep3.text = "⏳ Step 3: ${wifiState.label}"
-                    tvSetupStep3.setTextColor(amberColor)
-                }
-                WifiConnectionState.ERROR -> {
-                    tvSetupStep3.text = "✕ Step 3: ${snap?.errorMessage ?: "Connection failed — check Windows bridge"}"
-                    tvSetupStep3.setTextColor(redColor)
-                }
-                WifiConnectionState.IDLE -> {
-                    tvSetupStep3.text = "● Step 3: Run bridge on Windows & tap Connect below"
-                    tvSetupStep3.setTextColor(amberColor)
-                }
+                WifiConnectionState.CONNECTED ->
+                    applyStepPill(tvSetupStep3, StepBadgeState.DONE, "✓ $hostLabel")
+                WifiConnectionState.CONNECTING, WifiConnectionState.DISCOVERING ->
+                    applyStepPill(tvSetupStep3, StepBadgeState.ACTIVE, "⏳ Scanning")
+                WifiConnectionState.ERROR ->
+                    applyStepPill(tvSetupStep3, StepBadgeState.ERROR, "✕ Failed")
+                WifiConnectionState.IDLE ->
+                    applyStepPill(tvSetupStep3, StepBadgeState.ACTIVE, "3 · Connect")
             }
 
             tvSetupHint.text = if (step3Ok) {
-                "Xbox 360 controller is live on $hostLabel. Tap below to open the gamepad."
+                "Xbox 360 link active with $hostLabel."
             } else {
-                "Run pc-receiver/Run-DroidPad-XInput-Bridge.bat on Windows, then tap Scan LAN or Connect below. Gamepad unlocks only after Step 3 turns green."
+                "Start the Windows bridge and tap Scan LAN to auto-link."
             }
 
             if (permsOk && !step3Ok && wifiState != WifiConnectionState.CONNECTING) {
@@ -1000,12 +1047,15 @@ class MainActivity : Activity() {
                 hidState != HidConnectionState.UNSUPPORTED
             val step1Ok = permsOk && btOn
 
-            tvSetupStep1.text = when {
-                !permsOk -> "● Step 1: Grant Bluetooth permissions below"
-                !btOn -> "● Step 1: Turn On Bluetooth to activate virtual controller"
-                else -> "✓ Step 1: Bluetooth permissions & radio active"
-            }
-            tvSetupStep1.setTextColor(if (step1Ok) greenColor else amberColor)
+            applyStepPill(
+                tvSetupStep1,
+                if (step1Ok) StepBadgeState.DONE else StepBadgeState.ACTIVE,
+                when {
+                    !permsOk -> "1 · Allow"
+                    !btOn -> "1 · BT Off"
+                    else -> "✓ BT On"
+                }
+            )
 
             val hidRegistered = snap != null && (
                 hidState == HidConnectionState.READY ||
@@ -1020,55 +1070,35 @@ class MainActivity : Activity() {
             btnRetryHidSetup.visibility = if (step1Ok && !hidRegistered) View.VISIBLE else View.GONE
 
             when {
-                !step1Ok -> {
-                    tvSetupStep2.text = "• Step 2: Waiting for Step 1 (Bluetooth ON)"
-                    tvSetupStep2.setTextColor(mutedColor)
-                }
-                hidState == HidConnectionState.ERROR -> {
-                    tvSetupStep2.text = "✕ Step 2: ${snap?.errorMessage ?: "HID registration failed"} — tap Retry HID"
-                    tvSetupStep2.setTextColor(redColor)
-                }
-                hidState == HidConnectionState.REGISTERING || !hidRegistered -> {
-                    tvSetupStep2.text = "⏳ Step 2: Registering HID gamepad profile…"
-                    tvSetupStep2.setTextColor(amberColor)
-                }
-                guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE || guideHealth == BtIdentityHealth.AWAITING_BT_ON -> {
-                    tvSetupStep2.text = "● Step 2: Toggle Bluetooth OFF → ON to lock controller name"
-                    tvSetupStep2.setTextColor(amberColor)
-                }
-                else -> {
-                    tvSetupStep2.text = "✓ Step 2: Registered as ${snap?.activeProfile?.btDeviceName ?: "HID Gamepad"}"
-                    tvSetupStep2.setTextColor(greenColor)
-                }
+                !step1Ok -> applyStepPill(tvSetupStep2, StepBadgeState.IDLE, "2 · HID")
+                hidState == HidConnectionState.ERROR -> applyStepPill(tvSetupStep2, StepBadgeState.ERROR, "✕ HID Err")
+                hidState == HidConnectionState.REGISTERING || !hidRegistered ->
+                    applyStepPill(tvSetupStep2, StepBadgeState.ACTIVE, "⏳ Registering")
+                guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE || guideHealth == BtIdentityHealth.AWAITING_BT_ON ->
+                    applyStepPill(tvSetupStep2, StepBadgeState.ACTIVE, "2 · Cycle BT")
+                else -> applyStepPill(tvSetupStep2, StepBadgeState.DONE, "✓ HID Ready")
             }
 
-            hostLabel = snap?.connectedDeviceName ?: "Laptop"
+            hostLabel = snap?.connectedDeviceName ?: "Host"
             val step3Ok = hidState == HidConnectionState.CONNECTED
             when {
-                step3Ok -> {
-                    tvSetupStep3.text = "✓ Step 3: Connected to $hostLabel (HID Active)"
-                    tvSetupStep3.setTextColor(greenColor)
-                }
-                hidState == HidConnectionState.CONNECTING -> {
-                    tvSetupStep3.text = "⏳ Step 3: Connecting to $hostLabel…"
-                    tvSetupStep3.setTextColor(amberColor)
-                }
-                step2Ok -> {
-                    tvSetupStep3.text = "● Step 3: Tap Discoverable or Connect a paired laptop below"
-                    tvSetupStep3.setTextColor(amberColor)
-                }
-                else -> {
-                    tvSetupStep3.text = "• Step 3: Waiting for HID registration before laptop pairing"
-                    tvSetupStep3.setTextColor(mutedColor)
-                }
+                step3Ok -> applyStepPill(tvSetupStep3, StepBadgeState.DONE, "✓ $hostLabel")
+                hidState == HidConnectionState.CONNECTING ->
+                    applyStepPill(tvSetupStep3, StepBadgeState.ACTIVE, "⏳ Linking")
+                step2Ok -> applyStepPill(tvSetupStep3, StepBadgeState.ACTIVE, "3 · Pair/Link")
+                else -> applyStepPill(tvSetupStep3, StepBadgeState.IDLE, "3 · Host")
             }
 
-            tvSetupHint.text = if (step3Ok) {
-                "Bluetooth HID is live with $hostLabel. Works in Steam Input, emulators & joy.cpl (use Same-Wi-Fi Xbox for XInput-only games)."
-            } else if (!snap?.errorMessage.isNullOrBlank() && step2Ok) {
-                "${snap?.errorMessage} Remove old pairing on laptop if needed, then tap Discoverable."
-            } else {
-                "Gamepad stays locked until Step 3 turns green. Tap Discoverable right above, then pair from your laptop Bluetooth settings."
+            tvSetupHint.text = when {
+                !permsOk -> "Tap Grant Permissions below to start Bluetooth auto-setup."
+                !btOn -> "Tap Turn On BT — Steps 2 & 3 will auto-complete afterward."
+                hidState == HidConnectionState.ERROR -> snap?.errorMessage ?: "HID registration failed — tap Retry HID."
+                !hidRegistered -> "Registering HID controller profile automatically…"
+                guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> "Quick BT OFF → ON locks your controller identity."
+                step3Ok -> "Connected to $hostLabel. Tap below if gamepad didn't open."
+                hidState == HidConnectionState.CONNECTING -> "Connecting to $hostLabel automatically…"
+                !snap?.errorMessage.isNullOrBlank() -> "${snap?.errorMessage}"
+                else -> "Tap Discoverable or Connect a paired host below."
             }
 
             if (step2Ok && !step3Ok && hidState != HidConnectionState.CONNECTING) {
@@ -1215,14 +1245,7 @@ class MainActivity : Activity() {
         val profileName = snap.activeProfile.btDeviceName
         when (guideHealth) {
             BtIdentityHealth.BT_OFF -> {
-                cardBtIdentityGuide.visibility = View.VISIBLE
-                tvBtGuideTitle.text = getString(R.string.bt_guide_title_bt_off)
-                tvBtGuideTitle.setTextColor(ContextCompat.getColor(this, R.color.status_amber))
-                tvBtGuideDesc.text = getString(R.string.bt_guide_desc_bt_off, profileName)
-                btnBtGuidePrimary.text = getString(R.string.bt_guide_btn_turn_on)
-                btnBtGuidePrimary.setBackgroundResource(R.drawable.bg_cta_button)
-                btnBtGuidePrimary.setTextColor(ContextCompat.getColor(this, R.color.bg_obsidian))
-                btnBtGuideSecondary.visibility = View.GONE
+                cardBtIdentityGuide.visibility = View.GONE
             }
             BtIdentityHealth.NEEDS_BT_CYCLE -> {
                 cardBtIdentityGuide.visibility = View.VISIBLE

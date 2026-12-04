@@ -1,4 +1,4 @@
-# DroidPad v2.8.1 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
+# DroidPad v2.8.2 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -7,7 +7,7 @@
 
 **DroidPad** turns your Android phone into a low-latency, **100% wireless** pro game controller with **zero USB cables** and **no root** required, powered by a **Bluetooth-First + Universal XInput Architecture**:
 
-1. **Bluetooth Classic HID (`BLUETOOTH_HID` — Default & Zero-Wi-Fi):** Zero-driver, zero-Wi-Fi standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Android-to-Android, Windows, Linux, macOS, Steam, and Android TV — with **Zero-Step BT Auto-Pipeline (turn Bluetooth ON once -> auto Step 1/2/3 + auto launch)**, **125 Hz coalesced BT HID report pacing + 0 ms digital fast-path**, and automatic Bluetooth identity cleanup when you exit or swipe the app away.
+1. **Bluetooth Classic HID (`BLUETOOTH_HID` — Default & Zero-Wi-Fi):** Zero-driver, zero-Wi-Fi standard HID gamepad over Android's native `BluetoothHidDevice` API (`minSdk 28`) for Android-to-Android, Windows, Linux, macOS, Steam, and Android TV — with **Zero-Step BT Auto-Pipeline (turn Bluetooth ON once -> auto Step 1/2/3 + auto launch)**, **Live Connection Trace & Copy Inspector**, **125 Hz coalesced BT HID report pacing + 0 ms digital fast-path**, and automatic Bluetooth identity cleanup when you exit or swipe the app away.
 2. **Windows Bluetooth DirectInput -> Xbox 360 XInput Bridge + YouTube/Desktop Nav (`DroidPad-XInput-Bridge-win64.exe`):** Run the lightweight Windows bridge with **zero Wi-Fi setup** to automatically turn your connected Bluetooth HID controller into a native **Xbox 360 (XInput)** gamepad for every PC game (FIFA, GTA, Game Pass), and press **`Select + Start`** together anytime to toggle **YouTube / Browser / Desktop keyboard navigation** (Arrows, Play/Pause `Space`, Fullscreen `F`, Back `Esc`, Enter).
 3. **Same-Wi-Fi Xbox 360 XInput Bridge (`WIFI_XINPUT`):** Ultra-low-latency UDP option over local Wi-Fi (`20-byte DP` input packets + `6-byte DR` bidirectional dual-motor rumble).
 
@@ -15,27 +15,26 @@
 
 ---
 
-## Downloads (v2.8.1)
+## Downloads (v2.8.2)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.8.1-release.apk`](release/DroidPad-HID-v2.8.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Full auto-connect pipeline after turning Bluetooth ON from the app, zero ghost stick drift, lower BT HID latency & 1-tap launch. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.8.2-release.apk`](release/DroidPad-HID-v2.8.2-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Console-grade OLED UI/UX with glowing 3-step pipeline, 1-tap Trace & Copy diagnostics inspector, cold-boot BT retry & seamless auto-launch. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` YouTube/Desktop Navigation. Requires one-time [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases) install (`winget install Nefarius.ViGEmBus`). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.8.1 (Zero-Friction Auto Bluetooth Connection Pipeline)
+## What's New in v2.8.2 (Console UI/UX Overhaul, Live Connection Trace & Cold-Boot Retry)
 
-- **Turn Bluetooth ON Once -> Auto Complete Every Step (`BtAutoPipeline` + `HidGamepadService` + `MainActivity`):**
-  - Preserves saved reconnect targets across `BT_DISABLED` -> `REGISTERING` -> `READY` (`desiredAutoBtAddress`) instead of dropping `autoConnectIfNeeded` when Bluetooth was initially OFF or `TURNING_ON`.
-  - Keeps a `3200 ms` fresh Bluetooth boot window and live `safeGetAdapterName()` readback so Step 2 HID registration + controller identity never falsely stalls in `NEEDS_BT_CYCLE`, plus automatic delayed proxy retries during cold radio startup and `OEM_RENAME_BLOCKED` reconnect support.
-  - Preserves auto-launch intent across OS Bluetooth enable/discoverable dialogs (`onPause` vs `onStop`), automatically drives **permissions -> Bluetooth ON -> Step 2 Ready -> Connect Host (or auto-Discoverable when unpaired) -> Gamepad Canvas**.
+- **Redesigned OLED Console UI/UX (`activity_main.xml` + `MainActivity` + `colors.xml`):** Replaced stacked duplicate text checklists and banners with an integrated **Hero Telemetry Card + Horizontal 3-Step Visual Progress Pipeline (`1 · BT Radio` → `2 · HID Profile` → `3 · Host Link`)**, subtle angular cyan glass-steel depth (`bg_hero_card.xml`), and clean grouped controls.
+- **Built-In Live Connection Trace & 1-Tap Copy (`ConnectionTraceLog` + `Trace` Inspector):** Captures timestamped `BT_STATE`, `PROXY`, `HID_REG` (`nullQos`), `CONN`, `OS_CONN`, and `TIMEOUT` events inside `HidGamepadService`; tap **`Trace`** right in the Hero header (or inside Advanced) to inspect live diagnostics and copy to clipboard in one tap.
+- **Cold-Boot Connect Auto-Retry (`BtAutoPipeline.shouldRetryColdConnect` + `HidGamepadService`):** Automatically performs a `450 ms` retry when `proxy.connect()` transiently rejects inside the cold Bluetooth radio warmup window, plus syncs `tryAutoCycleBluetooth()` in [`WirelessConnectionOverlay`](app/src/main/java/com/ismeetpandey/droidpad/ui/WirelessConnectionOverlay.kt).
 
-## Earlier Highlights (`v2.8.0` – `v2.5.0`)
+## Earlier Highlights (`v2.8.1` – `v2.5.0`)
 
 - **v2.8.0 (Zero Ghost Stick Drift & Lower BT Latency):** [`PointerSlotSanitizer`](app/src/main/java/com/ismeetpandey/droidpad/hid/PointerSlotSanitizer.kt) multi-touch orphan pruning, `BtReportPacer` (`125 Hz` analog coalescing + `0 ms` buttons/neutral + `9 ms` trailing flush), `null` `outQos` default, `onSetProtocol`, and `6500 ms` `CONNECTING` timeout.
 

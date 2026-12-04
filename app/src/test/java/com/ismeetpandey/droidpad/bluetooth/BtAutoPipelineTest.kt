@@ -2,7 +2,9 @@ package com.ismeetpandey.droidpad.bluetooth
 
 import com.ismeetpandey.droidpad.hid.TransportMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BtAutoPipelineTest {
@@ -123,6 +125,38 @@ class BtAutoPipelineTest {
                 discoverableReady = true,
                 hasBondedSavedTarget = true,
                 autoDiscoverableArmed = false
+            )
+        )
+    }
+
+    @Test
+    fun coldBootConnectRetryOnlyTriggersOnceInsideBootWindow() {
+        assertTrue(
+            BtAutoPipeline.shouldRetryColdConnect(
+                proxyConnectOk = false,
+                inFreshBootWindow = true,
+                retryAlreadyUsed = false
+            )
+        )
+        assertFalse(
+            BtAutoPipeline.shouldRetryColdConnect(
+                proxyConnectOk = false,
+                inFreshBootWindow = true,
+                retryAlreadyUsed = true
+            )
+        )
+        assertFalse(
+            BtAutoPipeline.shouldRetryColdConnect(
+                proxyConnectOk = false,
+                inFreshBootWindow = false,
+                retryAlreadyUsed = false
+            )
+        )
+        assertFalse(
+            BtAutoPipeline.shouldRetryColdConnect(
+                proxyConnectOk = true,
+                inFreshBootWindow = true,
+                retryAlreadyUsed = false
             )
         )
     }

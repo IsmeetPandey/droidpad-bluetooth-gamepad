@@ -7,6 +7,8 @@
 
     <string name="console_brand_badge">DROIDPAD CONSOLE</string>
     <string name="hero_rate_standby">Standby</string>
+    <string name="btn_open_trace">Trace</string>
+    <string name="btn_copy_trace">Copy Trace</string>
     <string name="hero_action_disconnect">Disconnect</string>
     <string name="hero_action_reconnect">Reconnect</string>
     <string name="hero_action_test">Test</string>

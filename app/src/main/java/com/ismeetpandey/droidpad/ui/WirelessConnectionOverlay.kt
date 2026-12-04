@@ -183,12 +183,14 @@ class WirelessConnectionOverlay @JvmOverloads constructor(
                     onEnableBluetoothRequested?.invoke()
                 }
                 lastGuideHealth == BtIdentityHealth.NEEDS_BT_CYCLE -> {
-                    Toast.makeText(
-                        context,
-                        "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    onOpenBluetoothSettingsRequested?.invoke()
+                    if (hidService?.tryAutoCycleBluetooth() != true) {
+                        Toast.makeText(
+                            context,
+                            "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onOpenBluetoothSettingsRequested?.invoke()
+                    }
                 }
                 !isDiscoverableReady(snap) -> {
                     Toast.makeText(context, "Waiting for HID gamepad registration…", Toast.LENGTH_SHORT).show()

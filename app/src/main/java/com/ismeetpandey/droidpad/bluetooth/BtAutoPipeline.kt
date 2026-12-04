@@ -64,4 +64,10 @@ object BtAutoPipeline {
             else -> AutoNextStep.NONE
         }
     }
+
+    fun shouldRetryColdConnect(
+        proxyConnectOk: Boolean,
+        inFreshBootWindow: Boolean,
+        retryAlreadyUsed: Boolean
+    ): Boolean = !proxyConnectOk && inFreshBootWindow && !retryAlreadyUsed
 }
