@@ -51,6 +51,41 @@ class HidDescriptorsTest {
     }
 
     @Test
+    fun descriptor_declaresSimulationTriggersWithoutDirectInputRxRyDriftAxes() {
+        val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
+        var usagePage = 0
+        var hasSimBrake = false
+        var hasSimAccel = false
+        var hasGenericRxOrRy = false
+        var i = 0
+        while (i < d.size) {
+            val prefix = d[i].toInt() and 0xFF
+            val sizeCode = prefix and 0x03
+            val dataLen = if (sizeCode == 3) 4 else sizeCode
+            val type = (prefix shr 2) and 0x03
+            val tag = (prefix shr 4) and 0x0F
+
+            var value = 0
+            for (b in 0 until dataLen) {
+                value = value or ((d[i + 1 + b].toInt() and 0xFF) shl (8 * b))
+            }
+
+            if (type == 1 && tag == 0) usagePage = value // Global Usage Page
+            if (type == 2 && tag == 0) { // Local Usage
+                if (usagePage == 0x01 && (value == 0x33 || value == 0x34)) {
+                    hasGenericRxOrRy = true
+                }
+                if (usagePage == 0x02 && value == 0xC5) hasSimBrake = true
+                if (usagePage == 0x02 && value == 0xC4) hasSimAccel = true
+            }
+            i += 1 + dataLen
+        }
+        assertTrue("Expected Simulation Brake (0xC5) for LT", hasSimBrake)
+        assertTrue("Expected Simulation Accelerator (0xC4) for RT", hasSimAccel)
+        assertTrue("Generic Desktop Rx/Ry causes resting -1.0 upward drift in Windows DirectInput", !hasGenericRxOrRy)
+    }
+
+    @Test
     fun profiles_containDistinctIdsAndExpectedSwitchSwap() {
         assertEquals(4, ControllerProfile.values().size)
         assertEquals("A", ControllerProfile.UNIVERSAL_XBOX.southLabel)

@@ -70,4 +70,33 @@ object BtAutoPipeline {
         inFreshBootWindow: Boolean,
         retryAlreadyUsed: Boolean
     ): Boolean = !proxyConnectOk && inFreshBootWindow && !retryAlreadyUsed
+
+    /**
+     * Only interrupt the user about "Bluetooth already ON" when a real conflict blocks setup:
+     * - Identity swap requires an OFF->ON cycle that Android 13+ cannot execute silently, OR
+     * - Another HID app / stale OS stack slot blocked registration ([HidConnectionState.ERROR]).
+     * Verified returning sessions remain untouched with zero popup or restart friction.
+     */
+    fun shouldPromptBtAlreadyOnConflict(
+        transportMode: TransportMode,
+        hasPermissions: Boolean,
+        hidState: HidConnectionState,
+        guideHealth: BtIdentityHealth,
+        canAutoCycleSupported: Boolean,
+        alreadyPrompted: Boolean
+    ): Boolean {
+        if (transportMode != TransportMode.BLUETOOTH_HID || !hasPermissions || alreadyPrompted) {
+            return false
+        }
+        if (hidState == HidConnectionState.BT_DISABLED ||
+            hidState == HidConnectionState.UNSUPPORTED ||
+            hidState == HidConnectionState.PERMISSION_REQUIRED
+        ) {
+            return false
+        }
+        if (hidState == HidConnectionState.ERROR) {
+            return true
+        }
+        return guideHealth == BtIdentityHealth.NEEDS_BT_CYCLE && !canAutoCycleSupported
+    }
 }

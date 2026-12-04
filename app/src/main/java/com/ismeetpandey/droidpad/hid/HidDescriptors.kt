@@ -13,7 +13,7 @@ object HidDescriptors {
      * - Bytes 0..1 : 16 digital buttons (1 bit each)
      * - Byte 2     : 4-bit Hat Switch (0..7 compass, 8 null) + 4-bit padding
      * - Bytes 3..6 : Signed 8-bit axes X, Y, Z, Rz (-127..127)
-     * - Bytes 7..8 : Unsigned 8-bit triggers Rx, Ry (0..255 via 16-bit Logical Max 0x00FF)
+     * - Bytes 7..8 : Unsigned 8-bit triggers Brake, Accelerator (0..255 on Simulation Page 0x02)
      */
     val GAMEPAD_REPORT_DESCRIPTOR: ByteArray = byteArrayOf(
         0x05.toByte(), 0x01.toByte(),       // Usage Page (Generic Desktop)
@@ -60,9 +60,12 @@ object HidDescriptors {
         0x95.toByte(), 0x04.toByte(),       //   Report Count (4)
         0x81.toByte(), 0x02.toByte(),       //   Input (Data, Var, Abs)
 
-        // 2 Unsigned 8-bit Analog Triggers (2 bytes)
-        0x09.toByte(), 0x33.toByte(),       //   Usage (Rx)
-        0x09.toByte(), 0x34.toByte(),       //   Usage (Ry)
+        // 2 Unsigned 8-bit Analog Triggers via Simulation Controls (2 bytes):
+        // Avoid Generic Desktop Rx (0x33) / Ry (0x34) which Windows DirectInput & games
+        // treat as centered camera/rotation axes (0 at rest = -1.0 full UP/LEFT scroll drift).
+        0x05.toByte(), 0x02.toByte(),       //   Usage Page (Simulation Controls)
+        0x09.toByte(), 0xC5.toByte(),       //   Usage (Brake)       -> Left Trigger (LT)
+        0x09.toByte(), 0xC4.toByte(),       //   Usage (Accelerator) -> Right Trigger (RT)
         0x15.toByte(), 0x00.toByte(),       //   Logical Minimum (0)
         0x26.toByte(), 0xFF.toByte(), 0x00.toByte(), // Logical Maximum (255, 16-bit unsigned)
         0x75.toByte(), 0x08.toByte(),       //   Report Size (8)

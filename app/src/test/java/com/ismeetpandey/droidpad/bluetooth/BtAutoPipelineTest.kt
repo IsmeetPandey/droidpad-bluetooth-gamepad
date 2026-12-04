@@ -160,4 +160,83 @@ class BtAutoPipelineTest {
             )
         )
     }
+
+    @Test
+    fun promptsBtRefreshOnlyWhenAlreadyOnConflictBlocksSetup() {
+        // Android 13+ (cannot auto-cycle) + BT was already ON -> NEEDS_BT_CYCLE: MUST prompt
+        assertTrue(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.NEEDS_BT_CYCLE,
+                canAutoCycleSupported = false,
+                alreadyPrompted = false
+            )
+        )
+        // Stalled / conflicting HID registration (ERROR): MUST prompt regardless of API level
+        assertTrue(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.ERROR,
+                guideHealth = BtIdentityHealth.APPLYING,
+                canAutoCycleSupported = true,
+                alreadyPrompted = false
+            )
+        )
+        // Already verified & smooth (no glitch): MUST NOT interrupt user
+        assertFalse(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.VERIFIED_CONTROLLER,
+                canAutoCycleSupported = false,
+                alreadyPrompted = false
+            )
+        )
+        // Already prompted once or BT < 13 where auto-cycle runs silently: MUST NOT prompt
+        assertFalse(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.NEEDS_BT_CYCLE,
+                canAutoCycleSupported = false,
+                alreadyPrompted = true
+            )
+        )
+        assertFalse(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.NEEDS_BT_CYCLE,
+                canAutoCycleSupported = true,
+                alreadyPrompted = false
+            )
+        )
+        // BT is OFF or Wi-Fi mode: MUST NOT prompt
+        assertFalse(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.BLUETOOTH_HID,
+                hasPermissions = true,
+                hidState = HidConnectionState.BT_DISABLED,
+                guideHealth = BtIdentityHealth.BT_OFF,
+                canAutoCycleSupported = false,
+                alreadyPrompted = false
+            )
+        )
+        assertFalse(
+            BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = TransportMode.WIFI_XINPUT,
+                hasPermissions = true,
+                hidState = HidConnectionState.READY,
+                guideHealth = BtIdentityHealth.NEEDS_BT_CYCLE,
+                canAutoCycleSupported = false,
+                alreadyPrompted = false
+            )
+        )
+    }
 }

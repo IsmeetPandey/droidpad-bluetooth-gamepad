@@ -109,10 +109,11 @@ def map_winmm_state_to_input_packet(
     r_range: tuple[int, int] = (0, 65535),
     u_range: tuple[int, int] = (0, 65535),
     v_range: tuple[int, int] = (0, 65535),
+    num_axes: int = 6,
 ) -> InputPacket:
     """
     Convert Windows `winmm.joyGetPosEx` state from DroidPad's 9-byte Bluetooth HID
-    report (Buttons 1..16, Hat, X/Y/Z/Rz sticks, Rx/Ry triggers) into an Xbox `InputPacket`.
+    report (Buttons 1..16, Hat, X/Y/Z/Rz sticks, Brake/Accel triggers) into an Xbox `InputPacket`.
     """
     xusb = _map_winmm_pov_to_xusb(pov)
     if buttons & (1 << 0):
@@ -138,6 +139,13 @@ def map_winmm_state_to_input_packet(
     if buttons & (1 << 12):
         xusb |= dnav.XUSB_GUIDE
 
+    lt = _winmm_trigger_to_byte(u_pos, u_range) if (num_axes >= 5 and u_range[1] > u_range[0]) else 0
+    rt = _winmm_trigger_to_byte(v_pos, v_range) if (num_axes >= 6 and v_range[1] > v_range[0]) else 0
+    if lt == 0 and (buttons & (1 << 6)):
+        lt = 255
+    if rt == 0 and (buttons & (1 << 7)):
+        rt = 255
+
     return InputPacket(
         version=2,
         flags=FLAG_INPUT,
@@ -147,8 +155,8 @@ def map_winmm_state_to_input_packet(
         ly=_winmm_axis_to_xinput_y(y_pos, y_range),
         rx=_winmm_axis_to_xinput_x(z_pos, z_range),
         ry=_winmm_axis_to_xinput_y(r_pos, r_range),
-        lt=_winmm_trigger_to_byte(u_pos, u_range),
-        rt=_winmm_trigger_to_byte(v_pos, v_range),
+        lt=lt,
+        rt=rt,
     )
 
 
@@ -295,6 +303,7 @@ class WinmmBluetoothBridge:
                 r_range=active_caps.r_range,
                 u_range=active_caps.u_range,
                 v_range=active_caps.v_range,
+                num_axes=active_caps.num_axes,
             )
             seq += 1
             self._on_packet(pkt)

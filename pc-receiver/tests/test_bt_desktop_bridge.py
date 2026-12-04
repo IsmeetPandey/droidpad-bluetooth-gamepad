@@ -226,3 +226,35 @@ def test_desktop_navigator_drives_browser_racing_games_with_triggers_and_wasd():
     assert (dnav.VK_RIGHT, True) in events
 
 
+def test_winmm_mapper_ignores_unmapped_trigger_axes_and_uses_l2_r2_button_bits():
+    # When Windows winmm only exposes 4 axes (X, Y, Z, Rz) for Simulation Brake/Accelerator,
+    # unmapped dwUpos/dwVpos often sit at 32767 (0x7FFF) with (0, 0) caps bounds:
+    # rest MUST stay lt=0, rt=0, and L2/R2 button bits (6, 7) must still trigger full 255.
+    idle_pkt = btb.map_winmm_state_to_input_packet(
+        seq=1,
+        x_pos=32767, y_pos=32767, z_pos=32767, r_pos=32767,
+        u_pos=32767, v_pos=32767,
+        pov=btb._JOY_POVCENTERED,
+        buttons=0,
+        num_axes=4,
+        u_range=(0, 0),
+        v_range=(0, 0),
+    )
+    assert idle_pkt.lt == 0
+    assert idle_pkt.rt == 0
+    assert idle_pkt.lx == 0 and idle_pkt.ly == 0 and idle_pkt.rx == 0 and idle_pkt.ry == 0
+
+    trig_pkt = btb.map_winmm_state_to_input_packet(
+        seq=2,
+        x_pos=32767, y_pos=32767, z_pos=32767, r_pos=32767,
+        u_pos=32767, v_pos=32767,
+        pov=btb._JOY_POVCENTERED,
+        buttons=(1 << 6) | (1 << 7),
+        num_axes=4,
+        u_range=(0, 0),
+        v_range=(0, 0),
+    )
+    assert trig_pkt.lt == 255
+    assert trig_pkt.rt == 255
+
+

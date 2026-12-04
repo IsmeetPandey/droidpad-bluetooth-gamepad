@@ -157,6 +157,8 @@ class MainActivity : Activity() {
 
     private var allowInitialBtAutoReconnect = true
     private var hasAttemptedAutoEnableBt = false
+    private var hasPromptedBtConflictThisSession = false
+    private var btConflictDialog: AlertDialog? = null
     private var pendingLaunchOnConnect = false
     private var autoDiscoverableArmed = false
     private var hasAutoRequestedDiscoverableThisTurnOn = false
@@ -337,6 +339,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        btConflictDialog?.dismiss()
+        btConflictDialog = null
         if (isFinishing && isTaskRoot && !isLaunchingGamepad && !isLaunchingSystemBtFlow) {
             hidService?.stopForegroundNotificationIfIdle()
         }
@@ -1359,6 +1363,7 @@ class MainActivity : Activity() {
         renderWifiHosts(snap)
         renderPairedBtDevices(snap)
         renderBtBroadcastBadge(snap)
+        maybeHandleBtAlreadyOnConflict(snap, guideHealth)
 
         if (!isWifi) {
             val isBtOff = snap.state == HidConnectionState.BT_DISABLED ||
@@ -1616,12 +1621,70 @@ class MainActivity : Activity() {
             if (showManualHint) {
                 Toast.makeText(
                     this,
-                    "Cycle Bluetooth OFF → ON first so hosts scan as a Controller.",
+                    "Toggle Bluetooth OFF → ON once — DroidPad will auto-resume.",
                     Toast.LENGTH_SHORT
                 ).show()
             }
             openBluetoothSettings()
         }
+    }
+
+    private fun maybeHandleBtAlreadyOnConflict(snap: HidServiceSnapshot, guideHealth: BtIdentityHealth) {
+        val conflictResolved = snap.transportMode != TransportMode.BLUETOOTH_HID ||
+            guideHealth == BtIdentityHealth.VERIFIED_CONTROLLER ||
+            guideHealth == BtIdentityHealth.BT_OFF ||
+            guideHealth == BtIdentityHealth.AWAITING_BT_ON ||
+            snap.state == HidConnectionState.BT_DISABLED ||
+            snap.state == HidConnectionState.CONNECTED
+        if (conflictResolved) {
+            btConflictDialog?.dismiss()
+            btConflictDialog = null
+            if (guideHealth == BtIdentityHealth.VERIFIED_CONTROLLER ||
+                snap.state == HidConnectionState.CONNECTED
+            ) {
+                hasPromptedBtConflictThisSession = false
+            }
+            return
+        }
+
+        if (!isActivityResumed || isLaunchingSystemBtFlow || intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+            return
+        }
+        val canAutoCycle = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        if (!BtAutoPipeline.shouldPromptBtAlreadyOnConflict(
+                transportMode = snap.transportMode,
+                hasPermissions = missingBluetoothPermissions().isEmpty(),
+                hidState = snap.state,
+                guideHealth = guideHealth,
+                canAutoCycleSupported = canAutoCycle,
+                alreadyPrompted = hasPromptedBtConflictThisSession
+            )
+        ) {
+            return
+        }
+
+        hasPromptedBtConflictThisSession = true
+        btConflictDialog?.dismiss()
+        val isHidError = snap.state == HidConnectionState.ERROR
+        val title = if (isHidError) {
+            getString(R.string.dialog_bt_conflict_hid_title)
+        } else {
+            getString(R.string.dialog_bt_conflict_cycle_title)
+        }
+        val message = if (isHidError) {
+            getString(R.string.dialog_bt_conflict_hid_msg)
+        } else {
+            getString(R.string.dialog_bt_conflict_cycle_msg, snap.activeProfile.btDeviceName)
+        }
+        btConflictDialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(getString(R.string.dialog_bt_conflict_action)) { _, _ ->
+                triggerCycleBluetooth(showManualHint = false)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { btConflictDialog = null }
+            .show()
     }
 
     private fun onBtGuidePrimaryClicked() {

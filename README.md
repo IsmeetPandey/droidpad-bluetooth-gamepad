@@ -1,4 +1,4 @@
-# DroidPad v2.9.0 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
+# DroidPad v2.9.1 — Pure-Black AMOLED Bluetooth Gamepad & Universal XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,20 +15,23 @@
 
 ---
 
-## Downloads (v2.9.0)
+## Downloads (v2.9.1)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.0-release.apk`](release/DroidPad-HID-v2.9.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Real functional optimization across Pro, Racing Wheel (`atan2` circular rim steering + responsive tall pedals), and Arcade Fighter (dual Hat + Stick sync). |
+| **Android App (Signed APK)** | [`DroidPad-HID-v2.9.1-release.apk`](release/DroidPad-HID-v2.9.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Real functional optimization across Pro, Racing Wheel (`atan2` circular rim steering + responsive tall pedals), Arcade Fighter (dual Hat + Stick sync), and smart BT-already-ON conflict prompt on Android 13+. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
 
-## What's New in v2.9.0 (Functional Layout Physics & Windows/Browser OS Sync)
+## What's New in v2.9.1 (Zero-Drift Simulation Triggers, Smart BT Refresh & Layout Physics)
+
+- **Windows Zero-Drift HID Triggers (`HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR` + `bt_xinput_bridge.py`):** Replaced Generic Desktop `Rx`/`Ry` (`0x33`/`0x34`) on Bytes 7–8 with standard **Simulation Controls (`0x02`) `Brake` (`0xC5`) & `Accelerator` (`0xC4`)** plus 4-axis/button `L2/R2` safety in the PC bridge. Eliminates Windows DirectInput's resting `-1.0` camera/scroll-up bug in **GTA San Andreas**, **Minecraft**, and Windows menus *(forget & re-pair DroidPad once on Windows so Windows reloads the updated SDP descriptor)*.
+- **Smart "Bluetooth Already ON" Conflict Detector (`BtAutoPipeline.shouldPromptBtAlreadyOnConflict` + `MainActivity`):** When Bluetooth was already ON before launch and hits an OS-level name refresh requirement (`NEEDS_BT_CYCLE` on Android 13+) or another app's HID slot error (`HidConnectionState.ERROR`), DroidPad prompts once to toggle Bluetooth OFF → ON and auto-resumes with no app restart needed (verified sessions stay zero-interruption).
 
 - **Real Circular Racing Steering & Pedal Physics (`LayoutInputOptimizer` + `GamepadCanvasView`):** `RACING_WHEEL` now supports true circular `atan2` rotation around the wheel hub (`±110°` lock, progressive curve, haptic lock notches, `2.5%` micro-deadzone cap), and tall Brake/Gas pedals engage at `>= 52%` on lower/mid thumb presses up to `100%`.
 - **Arcade Dual Hat + Analog Stick Mapping (`ControlLayout.ARCADE_FIGHTER`):** Moving the 8-way arcade stick simultaneously drives standard Hat Switch (`0..7`) AND synced `leftX/leftY`, working across both D-pad fighters and Left-Stick games.
