@@ -466,4 +466,59 @@ class HidStateMachineTest {
             )
         )
     }
+
+    @Test
+    fun shouldPromoteAlreadyConnectedOnConnect_acceptsOnlyStateConnected() {
+        assertTrue(HidStateMachine.shouldPromoteAlreadyConnectedOnConnect(2))
+        assertFalse(HidStateMachine.shouldPromoteAlreadyConnectedOnConnect(1))
+        assertFalse(HidStateMachine.shouldPromoteAlreadyConnectedOnConnect(0))
+    }
+
+    @Test
+    fun shouldAcceptConnectionCallback_allowsBtEvenBeforeAppStatusArrives() {
+        assertTrue(
+            HidStateMachine.shouldAcceptConnectionCallback(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                pendingReregister = false,
+                isGated = false
+            )
+        )
+        assertFalse(
+            HidStateMachine.shouldAcceptConnectionCallback(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                pendingReregister = true,
+                isGated = false
+            )
+        )
+        assertFalse(
+            HidStateMachine.shouldAcceptConnectionCallback(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.WIFI_XINPUT,
+                pendingReregister = false,
+                isGated = false
+            )
+        )
+        assertFalse(
+            HidStateMachine.shouldAcceptConnectionCallback(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                pendingReregister = false,
+                isGated = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldSwapProfile_onlyWhenProfileActuallyChanged() {
+        assertFalse(
+            HidStateMachine.shouldSwapProfile(
+                currentProfile = ControllerProfile.UNIVERSAL_XBOX,
+                desiredProfile = ControllerProfile.UNIVERSAL_XBOX
+            )
+        )
+        assertTrue(
+            HidStateMachine.shouldSwapProfile(
+                currentProfile = ControllerProfile.UNIVERSAL_XBOX,
+                desiredProfile = ControllerProfile.PLAYSTATION_STYLE
+            )
+        )
+    }
 }

@@ -47,6 +47,23 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
                 !cooldownActive &&
                 (!hasActiveDevice || currentState != HidConnectionState.CONNECTED)
 
+        fun shouldPromoteAlreadyConnectedOnConnect(osConnectionState: Int): Boolean =
+            osConnectionState == 2
+
+        fun shouldAcceptConnectionCallback(
+            transportMode: TransportMode,
+            pendingReregister: Boolean,
+            isGated: Boolean
+        ): Boolean =
+            transportMode == TransportMode.BLUETOOTH_HID &&
+                !pendingReregister &&
+                !isGated
+
+        fun shouldSwapProfile(
+            currentProfile: ControllerProfile,
+            desiredProfile: ControllerProfile
+        ): Boolean = currentProfile != desiredProfile
+
         fun reconcileSnapshotState(
             currentState: HidConnectionState,
             isAppRegistered: Boolean,

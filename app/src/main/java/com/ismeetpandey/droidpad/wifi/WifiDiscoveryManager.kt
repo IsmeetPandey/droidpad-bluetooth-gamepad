@@ -150,9 +150,6 @@ class WifiDiscoveryManager(
         }
         runCatching { sockToClose?.close() }
         threadToInterrupt?.interrupt()
-        if (threadToInterrupt != null && threadToInterrupt !== Thread.currentThread()) {
-            runCatching { threadToInterrupt.join(250L) }
-        }
         releaseMulticastLock(lockToRelease)
     }
 

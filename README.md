@@ -1,4 +1,4 @@
-# DroidPad v3.1.1 — Universal 4-in-1 Bluetooth HID (Gamepad + Keyboard + Mouse + Media Remote) & XInput Bridge
+# DroidPad v3.1.2 — Universal 4-in-1 Bluetooth HID (Gamepad + Keyboard + Mouse + Media Remote) & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,18 +15,25 @@
 
 ---
 
-## Downloads (v3.1.1)
+## Downloads (v3.1.2)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.1-release.apk`](release/DroidPad-HID-v3.1.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Instant HUD BT connection status sync (`syncConnectionStateNow` + bonded `getConnectionState` detection + send self-heal), 4-in-1 Composite Bluetooth HID (`Pad`, `K+M`, `Desk` + Consumer Media), non-overlapping Pro layout, and wedged channel recovery. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.2-release.apk`](release/DroidPad-HID-v3.1.2-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Instant pre/post `proxy.connect()` OS-already-connected promotion, `ACTION_CONNECTION_STATE_CHANGED` / ACL sync, non-destructive `setProfile()`, `4-in-1` Composite Bluetooth HID (`Pad`, `K+M`, `Desk` + Consumer Media), and wedged channel recovery. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
+
+## What's New in v3.1.2 (HUD Indicator Root-Cause Fix & Full State Audit Hardening)
+
+- **Fixed Indicator Staying on `BT • Ready to Pair` After Connection (`HidGamepadService`, `HidStateMachine`, `GamepadActivity`):**
+  - `connectDeviceOnBtExecutor()` now checks `proxy.getConnectionState(target)` both before and after `proxy.connect(target)` and promotes `STATE_CONNECTED` directly via `promoteConnectedDeviceLocked()`, preventing `proxy.connect()` returning `false` on an already-connected host from snapping state back to `READY` (`Ready to Pair`).
+  - `onConnectionStateChanged()` now accepts `STATE_CONNECTED` even before `onAppStatusChanged(registered = true)` finishes, and `btReceiver` subscribes to `BluetoothHidDevice.ACTION_CONNECTION_STATE_CHANGED` + `ACL_CONNECTED/DISCONNECTED` for zero-delay HUD updates.
+  - `setProfile()` no longer calls `onProfileSwapRequested()` when the effective profile did not change; `GamepadActivity.onServiceConnected()` calls `syncConnectionStateNow()` after session resume; `sendEmptyReport()` uses `forceFlush = true`; `WifiDiscoveryManager.stop()` no longer blocks the UI thread with `join(250)`.
 
 ## What's New in v3.1.1 (HUD Status Sync Fix & Full XInput + Composite Compatibility)
 

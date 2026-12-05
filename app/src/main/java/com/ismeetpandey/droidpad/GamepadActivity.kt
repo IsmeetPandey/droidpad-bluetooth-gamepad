@@ -104,6 +104,8 @@ class GamepadActivity : Activity(), SensorEventListener {
                 svc.setHidInputMode(prefs.hidInputMode)
                 canvasView.setHidInputMode(prefs.hidInputMode)
                 canvasView.forceEmitCurrentState()
+                svc.syncConnectionStateNow()
+                snapshotListener(svc.getSnapshot())
             }
         }
 
