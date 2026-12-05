@@ -14,6 +14,11 @@ enum class HidInputMode(
         shortLabel = "Pad",
         displayLabel = "Controller (Gamepad HID)"
     ),
+    WEB_HYBRID(
+        id = "WEB_HYBRID",
+        shortLabel = "Pad+",
+        displayLabel = "Pad+ (GTA 3 & Web Hybrid)"
+    ),
     PC_KEYBOARD_MOUSE(
         id = "PC_KM",
         shortLabel = "K+M",
@@ -30,7 +35,8 @@ enum class HidInputMode(
             values().firstOrNull { it.id == id } ?: GAMEPAD
 
         fun next(current: HidInputMode): HidInputMode = when (current) {
-            GAMEPAD -> PC_KEYBOARD_MOUSE
+            GAMEPAD -> WEB_HYBRID
+            WEB_HYBRID -> PC_KEYBOARD_MOUSE
             PC_KEYBOARD_MOUSE -> DESKTOP_MEDIA
             DESKTOP_MEDIA -> GAMEPAD
         }

@@ -1,4 +1,4 @@
-# DroidPad v3.1.2 — Universal 4-in-1 Bluetooth HID (Gamepad + Keyboard + Mouse + Media Remote) & XInput Bridge
+# DroidPad v3.1.3 — Universal 4-in-1 Bluetooth HID (Pad + Pad+ GTA/Web Hybrid + K+M + Desk) & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,18 +15,25 @@
 
 ---
 
-## Downloads (v3.1.2)
+## Downloads (v3.1.3)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.2-release.apk`](release/DroidPad-HID-v3.1.2-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Instant pre/post `proxy.connect()` OS-already-connected promotion, `ACTION_CONNECTION_STATE_CHANGED` / ACL sync, non-destructive `setProfile()`, `4-in-1` Composite Bluetooth HID (`Pad`, `K+M`, `Desk` + Consumer Media), and wedged channel recovery. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.3-release.apk`](release/DroidPad-HID-v3.1.3-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Adds **`Mode: Pad+` (`WEB_HYBRID`)** directly in the HUD pill for GTA 3 (`re3.wasm`), browser ports, Minecraft & desktop apps with zero PC software, plus all `v3.1.2` connection-indicator and state-audit fixes. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
+
+## What's New in v3.1.3 (`Mode: Pad+` — Universal GTA 3 & Web Gamepad Layer)
+
+- **1-Tap `Mode: Pad+` (`HidInputMode.WEB_HYBRID`, `CompositeHidMapper`):** Built directly into DroidPad's top-bar `Mode` toggle (`Pad` -> `Pad+` -> `K+M` -> `Desk`) for zero-PC-software compatibility across browser ports (`iii.quenq.com` GTA 3 `Method=0`), Minecraft Web, Poki/CrazyGames, and PC apps that ignore unmapped Bluetooth pads:
+  - **Left Stick -> `W/A/S/D`** · **D-Pad -> Arrow Keys** · **Right Stick / Gyro -> `62.5 Hz` Relative Mouse Look (`dx/dy`)**
+  - **`A` -> `Left Shift` (Sprint / Horn)** · **`X` -> `Space` (Jump / Handbrake)** · **`Y` -> `F` (Enter / Exit Car)** · **`B` / `R2` -> `Left Click` (Fire / Fist)** · **`L2` -> `Right Click` (Aim / Handbrake)** · **`R3` -> `Middle Click` (Look Behind)** · **`L1`/`R1` -> Scroll Wheel (Weapon Cycle)** · **`Select` -> `C` (Camera)** · **`Start` -> `Esc` (Pause Menu)** · **`L3` -> `R` (Radio)** · **`Home` -> `Enter`**.
+- **Conflict-Free Design:** Keeping `Mode: Pad` (Pure Gamepad HID) separate from `Mode: Pad+` avoids double-`Escape` / 2x-camera collisions on wrappers like GTA San Andreas (`san.quenq.com/pad.mjs`), Steam, emulators, and the Xbox 360 Bridge.
 
 ## What's New in v3.1.2 (HUD Indicator Root-Cause Fix & Full State Audit Hardening)
 

@@ -58,7 +58,7 @@ class CompositeHidMapper {
         val dz = (if (deadzone.isFinite()) deadzone else 0.12f).coerceIn(0.05f, 0.45f)
         val stickActive = hypot(state.rightX.toDouble(), state.rightY.toDouble()) > dz
         if (stickActive) return true
-        if (mode == HidInputMode.DESKTOP_MEDIA) {
+        if (mode == HidInputMode.DESKTOP_MEDIA || mode == HidInputMode.WEB_HYBRID) {
             val l1 = (state.buttonsMask and (1 shl GamepadButtons.BIT_L1)) != 0
             val r1 = (state.buttonsMask and (1 shl GamepadButtons.BIT_R1)) != 0
             if (l1 || r1) return true
@@ -108,67 +108,104 @@ class CompositeHidMapper {
         var wheelDelta = 0
         var consumerUsage = 0
 
-        if (mode == HidInputMode.PC_KEYBOARD_MOUSE) {
+        fun encodeWasdAndDpadArrows() {
             if (state.leftY < -STICK_DIGITAL_THRESHOLD) pushKey(KEY_W)
             if (state.leftY > STICK_DIGITAL_THRESHOLD) pushKey(KEY_S)
             if (state.leftX < -STICK_DIGITAL_THRESHOLD) pushKey(KEY_A)
             if (state.leftX > STICK_DIGITAL_THRESHOLD) pushKey(KEY_D)
-
             if (dpadUp) pushKey(KEY_UP)
             if (dpadDown) pushKey(KEY_DOWN)
             if (dpadLeft) pushKey(KEY_LEFT)
             if (dpadRight) pushKey(KEY_RIGHT)
+        }
 
-            if ((buttons and (1 shl GamepadButtons.BIT_L3)) != 0) modifier = modifier or MOD_LEFT_SHIFT
-            if ((buttons and (1 shl GamepadButtons.BIT_SOUTH)) != 0) pushKey(KEY_SPACE)
-            if ((buttons and (1 shl GamepadButtons.BIT_EAST)) != 0) pushKey(KEY_C)
-            if ((buttons and (1 shl GamepadButtons.BIT_WEST)) != 0) pushKey(KEY_R)
-            if ((buttons and (1 shl GamepadButtons.BIT_NORTH)) != 0) pushKey(KEY_F)
-            if ((buttons and (1 shl GamepadButtons.BIT_L1)) != 0) pushKey(KEY_Q)
-            if ((buttons and (1 shl GamepadButtons.BIT_R1)) != 0) pushKey(KEY_E)
-            if ((buttons and (1 shl GamepadButtons.BIT_SELECT)) != 0) pushKey(KEY_TAB)
-            if ((buttons and (1 shl GamepadButtons.BIT_START)) != 0) pushKey(KEY_ESC)
-            if ((buttons and (1 shl GamepadButtons.BIT_HOME)) != 0) pushKey(KEY_ENTER)
-
-            if ((buttons and (1 shl GamepadButtons.BIT_R2)) != 0 || state.rightTrigger >= 0.5f) {
-                mouseButtons = mouseButtons or 0x01 // Left Click (Fire/Primary)
-            }
-            if ((buttons and (1 shl GamepadButtons.BIT_L2)) != 0 || state.leftTrigger >= 0.5f) {
-                mouseButtons = mouseButtons or 0x02 // Right Click (Scope/Secondary)
-            }
-            if ((buttons and (1 shl GamepadButtons.BIT_R3)) != 0) {
-                mouseButtons = mouseButtons or 0x04 // Middle Click
-            }
-        } else {
-            // DESKTOP_MEDIA mode: works on Desktop, Browsers, YouTube, Netflix, TV
-            if (state.leftY < -STICK_DIGITAL_THRESHOLD || dpadUp) pushKey(KEY_UP)
-            if (state.leftY > STICK_DIGITAL_THRESHOLD || dpadDown) pushKey(KEY_DOWN)
-            if (state.leftX < -STICK_DIGITAL_THRESHOLD || dpadLeft) pushKey(KEY_LEFT)
-            if (state.leftX > STICK_DIGITAL_THRESHOLD || dpadRight) pushKey(KEY_RIGHT)
-
-            if ((buttons and (1 shl GamepadButtons.BIT_NORTH)) != 0) pushKey(KEY_F) // Fullscreen
-            if ((buttons and (1 shl GamepadButtons.BIT_SELECT)) != 0) pushKey(KEY_BACKSPACE)
-            if ((buttons and (1 shl GamepadButtons.BIT_START)) != 0) pushKey(KEY_ESC)
-            if ((buttons and (1 shl GamepadButtons.BIT_L3)) != 0) pushKey(KEY_ENTER)
-
-            if ((buttons and (1 shl GamepadButtons.BIT_SOUTH)) != 0) {
-                mouseButtons = mouseButtons or 0x01 // Left Click
-            }
-            if ((buttons and (1 shl GamepadButtons.BIT_EAST)) != 0) {
-                mouseButtons = mouseButtons or 0x02 // Right Click
-            }
+        fun encodeScrollButtons() {
             if (allowScrollTick) {
                 if ((buttons and (1 shl GamepadButtons.BIT_L1)) != 0) wheelDelta += 1
                 if ((buttons and (1 shl GamepadButtons.BIT_R1)) != 0) wheelDelta -= 1
             }
+        }
 
-            consumerUsage = when {
-                (buttons and (1 shl GamepadButtons.BIT_WEST)) != 0 -> CONSUMER_PLAY_PAUSE
-                (buttons and (1 shl GamepadButtons.BIT_R2)) != 0 || state.rightTrigger >= 0.5f -> CONSUMER_VOL_UP
-                (buttons and (1 shl GamepadButtons.BIT_L2)) != 0 || state.leftTrigger >= 0.5f -> CONSUMER_VOL_DOWN
-                (buttons and (1 shl GamepadButtons.BIT_R3)) != 0 -> CONSUMER_MUTE
-                (buttons and (1 shl GamepadButtons.BIT_HOME)) != 0 -> CONSUMER_HOME
-                else -> 0
+        when (mode) {
+            HidInputMode.PC_KEYBOARD_MOUSE -> {
+                encodeWasdAndDpadArrows()
+                if ((buttons and (1 shl GamepadButtons.BIT_L3)) != 0) modifier = modifier or MOD_LEFT_SHIFT
+                if ((buttons and (1 shl GamepadButtons.BIT_SOUTH)) != 0) pushKey(KEY_SPACE)
+                if ((buttons and (1 shl GamepadButtons.BIT_EAST)) != 0) pushKey(KEY_C)
+                if ((buttons and (1 shl GamepadButtons.BIT_WEST)) != 0) pushKey(KEY_R)
+                if ((buttons and (1 shl GamepadButtons.BIT_NORTH)) != 0) pushKey(KEY_F)
+                if ((buttons and (1 shl GamepadButtons.BIT_L1)) != 0) pushKey(KEY_Q)
+                if ((buttons and (1 shl GamepadButtons.BIT_R1)) != 0) pushKey(KEY_E)
+                if ((buttons and (1 shl GamepadButtons.BIT_SELECT)) != 0) pushKey(KEY_TAB)
+                if ((buttons and (1 shl GamepadButtons.BIT_START)) != 0) pushKey(KEY_ESC)
+                if ((buttons and (1 shl GamepadButtons.BIT_HOME)) != 0) pushKey(KEY_ENTER)
+
+                if ((buttons and (1 shl GamepadButtons.BIT_R2)) != 0 || state.rightTrigger >= 0.5f) {
+                    mouseButtons = mouseButtons or 0x01 // Left Click (Fire/Primary)
+                }
+                if ((buttons and (1 shl GamepadButtons.BIT_L2)) != 0 || state.leftTrigger >= 0.5f) {
+                    mouseButtons = mouseButtons or 0x02 // Right Click (Scope/Secondary)
+                }
+                if ((buttons and (1 shl GamepadButtons.BIT_R3)) != 0) {
+                    mouseButtons = mouseButtons or 0x04 // Middle Click
+                }
+            }
+
+            HidInputMode.WEB_HYBRID -> {
+                // GTA 3 (re3 Method=0) & Web Port Desktop Translation Layer:
+                // Translates standard gamepad layout directly into desktop WASD + Mouse Look + GTA actions.
+                encodeWasdAndDpadArrows()
+                if ((buttons and (1 shl GamepadButtons.BIT_SOUTH)) != 0) modifier = modifier or MOD_LEFT_SHIFT // Sprint / Horn
+                if ((buttons and (1 shl GamepadButtons.BIT_WEST)) != 0) pushKey(KEY_SPACE) // Jump / Handbrake
+                if ((buttons and (1 shl GamepadButtons.BIT_NORTH)) != 0) pushKey(KEY_F) // Enter / Exit Car
+                if ((buttons and (1 shl GamepadButtons.BIT_L3)) != 0) pushKey(KEY_R) // Radio
+                if ((buttons and (1 shl GamepadButtons.BIT_SELECT)) != 0) pushKey(KEY_C) // Change Camera
+                if ((buttons and (1 shl GamepadButtons.BIT_START)) != 0) pushKey(KEY_ESC) // Pause Menu
+                if ((buttons and (1 shl GamepadButtons.BIT_HOME)) != 0) pushKey(KEY_ENTER) // Confirm / Enter
+
+                if ((buttons and (1 shl GamepadButtons.BIT_EAST)) != 0 ||
+                    (buttons and (1 shl GamepadButtons.BIT_R2)) != 0 ||
+                    state.rightTrigger >= 0.5f
+                ) {
+                    mouseButtons = mouseButtons or 0x01 // Left Click (Fire / Fist)
+                }
+                if ((buttons and (1 shl GamepadButtons.BIT_L2)) != 0 || state.leftTrigger >= 0.5f) {
+                    mouseButtons = mouseButtons or 0x02 // Right Click (Aim / Handbrake)
+                }
+                if ((buttons and (1 shl GamepadButtons.BIT_R3)) != 0) {
+                    mouseButtons = mouseButtons or 0x04 // Middle Click (Look Behind)
+                }
+                encodeScrollButtons()
+            }
+
+            else -> {
+                // DESKTOP_MEDIA mode: works on Desktop, Browsers, YouTube, Netflix, TV
+                if (state.leftY < -STICK_DIGITAL_THRESHOLD || dpadUp) pushKey(KEY_UP)
+                if (state.leftY > STICK_DIGITAL_THRESHOLD || dpadDown) pushKey(KEY_DOWN)
+                if (state.leftX < -STICK_DIGITAL_THRESHOLD || dpadLeft) pushKey(KEY_LEFT)
+                if (state.leftX > STICK_DIGITAL_THRESHOLD || dpadRight) pushKey(KEY_RIGHT)
+
+                if ((buttons and (1 shl GamepadButtons.BIT_NORTH)) != 0) pushKey(KEY_F) // Fullscreen
+                if ((buttons and (1 shl GamepadButtons.BIT_SELECT)) != 0) pushKey(KEY_BACKSPACE)
+                if ((buttons and (1 shl GamepadButtons.BIT_START)) != 0) pushKey(KEY_ESC)
+                if ((buttons and (1 shl GamepadButtons.BIT_L3)) != 0) pushKey(KEY_ENTER)
+
+                if ((buttons and (1 shl GamepadButtons.BIT_SOUTH)) != 0) {
+                    mouseButtons = mouseButtons or 0x01 // Left Click
+                }
+                if ((buttons and (1 shl GamepadButtons.BIT_EAST)) != 0) {
+                    mouseButtons = mouseButtons or 0x02 // Right Click
+                }
+                encodeScrollButtons()
+
+                consumerUsage = when {
+                    (buttons and (1 shl GamepadButtons.BIT_WEST)) != 0 -> CONSUMER_PLAY_PAUSE
+                    (buttons and (1 shl GamepadButtons.BIT_R2)) != 0 || state.rightTrigger >= 0.5f -> CONSUMER_VOL_UP
+                    (buttons and (1 shl GamepadButtons.BIT_L2)) != 0 || state.leftTrigger >= 0.5f -> CONSUMER_VOL_DOWN
+                    (buttons and (1 shl GamepadButtons.BIT_R3)) != 0 -> CONSUMER_MUTE
+                    (buttons and (1 shl GamepadButtons.BIT_HOME)) != 0 -> CONSUMER_HOME
+                    else -> 0
+                }
             }
         }
 
