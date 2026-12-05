@@ -835,16 +835,20 @@ class GamepadCanvasView @JvmOverloads constructor(
         val connY = hudConnRect.centerY() - (hudTextPaint.descent() + hudTextPaint.ascent()) * 0.5f
         canvas.drawText(hudTextSb, 0, hudTextSb.length, hudConnRect.left + 38f, connY, hudTextPaint)
 
-        // 2) Input Mode Pill: [Mode: Pad / K+M / Desk]
+        // 2) Input Mode Pill: [Mode: Pad / Pad+ / K+M / Desk] (or [Mode: XInput] on Wi-Fi)
         canvas.drawRoundRect(hudInputModeRect, 20f, 20f, hudPaint)
-        ringPaint.color = if (hidInputMode != HidInputMode.GAMEPAD) profile.accentColorHex else 0xFF1F293B.toInt()
+        ringPaint.color = if (!isWifi && hidInputMode != HidInputMode.GAMEPAD) profile.accentColorHex else 0xFF1F293B.toInt()
         canvas.drawRoundRect(hudInputModeRect, 20f, 20f, ringPaint)
 
         hudTextSb.setLength(0)
         hudTextSb.append("Mode: ")
-        hudTextSb.append(hidInputMode.shortLabel)
+        hudTextSb.append(if (isWifi) "XInput" else hidInputMode.shortLabel)
 
-        hudCenterTextPaint.color = if (hidInputMode != HidInputMode.GAMEPAD) profile.accentColorHex else 0xFFF1F5F9.toInt()
+        hudCenterTextPaint.color = when {
+            isWifi -> 0xFF94A3B8.toInt()
+            hidInputMode != HidInputMode.GAMEPAD -> profile.accentColorHex
+            else -> 0xFFF1F5F9.toInt()
+        }
         hudCenterTextPaint.textSize = baseSize
         val modeZoneW = (hudInputModeRect.width() - 16f).coerceAtLeast(1f)
         val modeMeasured = hudCenterTextPaint.measureText(hudTextSb, 0, hudTextSb.length)

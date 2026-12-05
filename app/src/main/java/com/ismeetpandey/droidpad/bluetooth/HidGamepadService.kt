@@ -535,6 +535,7 @@ class HidGamepadService : Service() {
                     }
                 } else {
                     cancelPendingReregisterTimeoutLocked()
+                    cancelPendingConnectTimeoutLocked()
                     activeDevice = null
                     registeredProfile = null
                     pendingReconnectAddress = null
@@ -548,6 +549,9 @@ class HidGamepadService : Service() {
                         stateMachine.onAppRegistered(false)
                     } else {
                         stateMachine.onAppUnregistered()
+                        if (envValid && !isDestroyed) {
+                            shouldReregister = true
+                        }
                     }
                 }
                 Unit
@@ -684,6 +688,9 @@ class HidGamepadService : Service() {
                                     connected = false,
                                     connecting = true
                                 )
+                                if (devAddr != null && !isDestroyed) {
+                                    schedulePendingConnectTimeoutLocked(devAddr)
+                                }
                                 changed = true
                             }
                         }
@@ -1388,6 +1395,11 @@ class HidGamepadService : Service() {
                 rumbleController.stop()
             }
         } else {
+            val proxy = synchronized(stateLock) { hidProxy }
+            val active = synchronized(stateLock) { activeDevice }
+            if (proxy != null && active != null) {
+                sendNeutralReportToDevice(proxy, active)
+            }
             synchronized(reportLock) {
                 System.arraycopy(emptyReportBytes, 0, txBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
                 dispatchTxBufferLocked()
@@ -2517,6 +2529,7 @@ class HidGamepadService : Service() {
                         connected = false,
                         connecting = true
                     )
+                    schedulePendingConnectTimeoutLocked(target.address)
                 }
                 btConsecutiveSendFailures.set(0)
                 recordTrace("BT_RECOVER", "wedged HID channel ($failures failures while connected); cycling link")
@@ -2530,7 +2543,14 @@ class HidGamepadService : Service() {
                         }
                     }, WEDGED_RECONNECT_DELAY_MS, TimeUnit.MILLISECONDS)
                 } catch (_: RejectedExecutionException) {
-                    // Service shutting down.
+                    synchronized(stateLock) {
+                        cancelPendingConnectTimeoutLocked()
+                        stateMachine.onDeviceConnectionChanged(
+                            target.safeName(),
+                            target.address,
+                            connected = false
+                        )
+                    }
                 }
             }
         }
@@ -2546,6 +2566,9 @@ class HidGamepadService : Service() {
         if (!hasBluetoothConnectPermission()) return
         try {
             proxy.sendReport(target, HidDescriptors.REPORT_ID, emptyReportBytes)
+            proxy.sendReport(target, HidDescriptors.REPORT_ID_KEYBOARD, ByteArray(HidDescriptors.KEYBOARD_REPORT_BYTE_LENGTH))
+            proxy.sendReport(target, HidDescriptors.REPORT_ID_MOUSE, ByteArray(HidDescriptors.MOUSE_REPORT_BYTE_LENGTH))
+            proxy.sendReport(target, HidDescriptors.REPORT_ID_CONSUMER, ByteArray(HidDescriptors.CONSUMER_REPORT_BYTE_LENGTH))
         } catch (_: SecurityException) {
             // Permission revoked mid-disconnect; ignore safely.
         }

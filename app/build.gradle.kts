@@ -37,8 +37,8 @@ android {
         applicationId = "com.ismeetpandey.droidpad"
         minSdk = 28
         targetSdk = 34
-        versionCode = 25
-        versionName = "3.1.3"
+        versionCode = 26
+        versionName = "3.1.4"
     }
 
     if (hasReleaseSigning) {

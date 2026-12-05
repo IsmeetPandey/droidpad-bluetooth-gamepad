@@ -193,10 +193,6 @@ class MainActivity : Activity() {
                 svc.setRumbleEnabled(prefs.rumbleEnabled)
                 svc.setSpoofControllerNameEnabled(prefs.spoofControllerNameEnabled)
                 svc.setMainUiVisible(isActivityStarted)
-                if (isActivityStarted) {
-                    registerSnapshotListenerIfNeeded()
-                }
-                svc.refreshEnvironmentAndRegister()
                 if (allowInitialBtAutoReconnect) {
                     svc.clearSuppressAutoReconnect()
                     allowInitialBtAutoReconnect = false
@@ -207,6 +203,10 @@ class MainActivity : Activity() {
                         pendingLaunchOnConnect = true
                     }
                 }
+                if (isActivityStarted) {
+                    registerSnapshotListenerIfNeeded()
+                }
+                svc.refreshEnvironmentAndRegister()
                 svc.autoConnectIfNeeded(
                     lastBtAddress = prefs.lastBtAddress,
                     lastWifiIp = prefs.lastWifiIp,
@@ -292,6 +292,11 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (intent != null) {
             setIntent(intent)
+            if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) {
+                pendingLaunchOnConnect = false
+                autoDiscoverableArmed = false
+                allowInitialBtAutoReconnect = false
+            }
         }
     }
 
@@ -821,7 +826,7 @@ class MainActivity : Activity() {
         }
         updatePermissionCardVisibility()
         startHidForegroundServiceIfPermitted()
-        updateLaunchGateAndChecklist(lastSnapshot ?: hidService?.getSnapshot())
+        updateLaunchGateAndChecklist((lastSnapshot ?: hidService?.getSnapshot())?.copy(transportMode = mode))
     }
 
     private fun revertIdentityControls() {

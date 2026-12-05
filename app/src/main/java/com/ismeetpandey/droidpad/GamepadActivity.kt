@@ -41,6 +41,7 @@ import com.ismeetpandey.droidpad.hid.GamepadButtons
 import com.ismeetpandey.droidpad.hid.GyroMath
 import com.ismeetpandey.droidpad.hid.GyroMode
 import com.ismeetpandey.droidpad.hid.HidInputMode
+import com.ismeetpandey.droidpad.hid.TransportMode
 import com.ismeetpandey.droidpad.ui.GamepadCanvasView
 import com.ismeetpandey.droidpad.ui.PrefsStore
 import com.ismeetpandey.droidpad.ui.WirelessConnectionOverlay
@@ -150,11 +151,16 @@ class GamepadActivity : Activity(), SensorEventListener {
                 connectionOverlay.open()
             }
             onInputModeCycleRequested = {
-                val next = HidInputMode.next(prefs.hidInputMode)
-                prefs.hidInputMode = next
-                canvasView.setHidInputMode(next)
-                hidService?.setHidInputMode(next)
-                Toast.makeText(this@GamepadActivity, next.displayLabel, Toast.LENGTH_SHORT).show()
+                val snap = hidService?.getSnapshot()
+                if (snap?.transportMode == TransportMode.WIFI_XINPUT) {
+                    Toast.makeText(this@GamepadActivity, "Wi-Fi XInput uses Xbox 360 Pad mode", Toast.LENGTH_SHORT).show()
+                } else {
+                    val next = HidInputMode.next(prefs.hidInputMode)
+                    prefs.hidInputMode = next
+                    canvasView.setHidInputMode(next)
+                    hidService?.setHidInputMode(next)
+                    Toast.makeText(this@GamepadActivity, next.displayLabel, Toast.LENGTH_SHORT).show()
+                }
             }
             onGyroCycleRequested = {
                 val next = GyroMode.next(prefs.gyroMode)
