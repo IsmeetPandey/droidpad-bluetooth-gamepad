@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Looper
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -336,7 +337,11 @@ class GamepadCanvasView @JvmOverloads constructor(
             profile = newSnapshot.activeProfile
             refreshButtonCaches()
         }
-        invalidate()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            invalidate()
+        } else {
+            postInvalidate()
+        }
     }
 
     private fun refreshButtonCaches() {

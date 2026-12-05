@@ -35,6 +35,18 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
                 recoveryAttempts < MAX_WEDGED_RECOVERIES &&
                 !cooldownActive
 
+        fun shouldSelfHealBtConnectionOnSend(
+            transportMode: TransportMode,
+            currentState: HidConnectionState,
+            hasActiveDevice: Boolean,
+            pendingReregister: Boolean,
+            cooldownActive: Boolean
+        ): Boolean =
+            transportMode == TransportMode.BLUETOOTH_HID &&
+                !pendingReregister &&
+                !cooldownActive &&
+                (!hasActiveDevice || currentState != HidConnectionState.CONNECTED)
+
         fun reconcileSnapshotState(
             currentState: HidConnectionState,
             isAppRegistered: Boolean,

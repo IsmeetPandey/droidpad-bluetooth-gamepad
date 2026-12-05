@@ -115,6 +115,9 @@ class HidGamepadService : Service() {
     private var wedgedRecoveryAttempts = 0
     @Volatile
     private var lastWedgedRecoveryElapsedMs = 0L
+    @Volatile
+    private var lastDispatchReconcileElapsedMs = 0L
+    private var lastNotifiedHudSignature: String = ""
     private val wakeLockGuard = Any()
     private var sessionWakeLock: PowerManager.WakeLock? = null
 
@@ -278,8 +281,12 @@ class HidGamepadService : Service() {
                 wifiTransport.disconnect(sendBye = false)
                 rumbleController.stop()
             }
-            if (measuredHz != currentHz || wifiChanged) {
+            val hudSignature = synchronized(stateLock) {
+                "${stateMachine.state}|${stateMachine.connectedDeviceAddress}|$transportMode|${wifiStateMachine.state}|${wifiStateMachine.connectedHost?.hostIp}|$hidInputMode"
+            }
+            if (measuredHz != currentHz || wifiChanged || hudSignature != lastNotifiedHudSignature) {
                 currentHz = measuredHz
+                lastNotifiedHudSignature = hudSignature
                 notifyListeners()
                 if (wifiChanged) {
                     updateNotification()
@@ -2145,6 +2152,12 @@ class HidGamepadService : Service() {
         notifyListeners()
     }
 
+    fun syncConnectionStateNow() {
+        if (isDestroyed) return
+        notifyListeners()
+        runOnBtExecutor { reconcileActiveBtDeviceOnBtExecutor() }
+    }
+
     fun sendGamepadState(state: GamepadState, deadzone: Float) {
         val mode = synchronized(stateLock) { transportMode }
         if (mode == TransportMode.WIFI_XINPUT) {
@@ -2245,7 +2258,10 @@ class HidGamepadService : Service() {
             target = activeDevice
             canSend = transportMode == TransportMode.BLUETOOTH_HID && stateMachine.canSendReports()
         }
-        if (proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) return false
+        if (proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) {
+            triggerThrottledSendReconcile()
+            return false
+        }
         val payloadCopy = nextBuf.copyOf()
         val sent = try {
             proxy.sendReport(target, reportId, payloadCopy)
@@ -2276,7 +2292,10 @@ class HidGamepadService : Service() {
             target = activeDevice
             canSend = stateMachine.canSendReports()
         }
-        if (!isBtMode || proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) return
+        if (!isBtMode || proxy == null || target == null || !canSend || !hasBluetoothConnectPermission()) {
+            triggerThrottledSendReconcile()
+            return
+        }
 
         val nowNanos = System.nanoTime()
         if (hasDispatchedBtOnce) {
@@ -2322,6 +2341,25 @@ class HidGamepadService : Service() {
                 mainHandler.postDelayed(btTrailingFlushRunnable, 14L)
             }
             onBtSendFailed(proxy, target)
+        }
+    }
+
+    private fun triggerThrottledSendReconcile() {
+        if (isDestroyed) return
+        val nowMs = SystemClock.elapsedRealtime()
+        val shouldCheck = synchronized(stateLock) {
+            val cooldownActive = (nowMs - lastDispatchReconcileElapsedMs) < 500L
+            HidStateMachine.shouldSelfHealBtConnectionOnSend(
+                transportMode = transportMode,
+                currentState = stateMachine.state,
+                hasActiveDevice = activeDevice != null,
+                pendingReregister = pendingReregister,
+                cooldownActive = cooldownActive
+            )
+        }
+        if (shouldCheck) {
+            lastDispatchReconcileElapsedMs = nowMs
+            runOnBtExecutor { reconcileActiveBtDeviceOnBtExecutor() }
         }
     }
 
@@ -2505,8 +2543,16 @@ class HidGamepadService : Service() {
     private fun findConnectedHidDeviceOnProxy(): BluetoothDevice? {
         if (!hasBluetoothConnectPermission()) return null
         val proxy = synchronized(stateLock) { hidProxy } ?: return null
-        return try {
+        val direct = try {
             proxy.connectedDevices.firstOrNull()
+        } catch (_: SecurityException) {
+            null
+        }
+        if (direct != null) return direct
+        return try {
+            bluetoothAdapter?.bondedDevices?.firstOrNull { device ->
+                proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+            }
         } catch (_: SecurityException) {
             null
         }

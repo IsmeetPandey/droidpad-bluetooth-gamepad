@@ -1,4 +1,4 @@
-# DroidPad v3.1.0 — Universal 4-in-1 Bluetooth HID (Gamepad + Keyboard + Mouse + Media) & XInput Bridge
+# DroidPad v3.1.1 — Universal 4-in-1 Bluetooth HID (Gamepad + Keyboard + Mouse + Media Remote) & XInput Bridge
 
 [![Android CI & Release](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml/badge.svg)](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/actions/workflows/android-release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
@@ -15,18 +15,26 @@
 
 ---
 
-## Downloads (v3.1.0)
+## Downloads (v3.1.1)
 
 Grab the release builds directly from the **[GitHub Releases](https://github.com/ismeetpandey/droidpad-bluetooth-gamepad/releases)** tab:
 
 | Component | File / Link | Platform | Notes |
 | :--- | :--- | :--- | :--- |
-| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.0-release.apk`](release/DroidPad-HID-v3.1.0-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Universal **4-in-1 Composite Bluetooth HID** (`Report ID 1: Gamepad`, `Report ID 2: Keyboard`, `Report ID 3: Mouse + Wheel`, `Report ID 4: Consumer Media`), 1-tap `Mode: Pad / K+M / Desk` HUD toggle to work in **every** game, desktop app, browser, and TV with zero PC software, plus non-overlapping Pro layout & wedged BT channel recovery. |
+| **Android App (Signed APK)** | [`DroidPad-HID-v3.1.1-release.apk`](release/DroidPad-HID-v3.1.1-release.apk) | Android 9.0+ (`API 28+`) | Package `com.ismeetpandey.droidpad`. Instant HUD BT connection status sync (`syncConnectionStateNow` + bonded `getConnectionState` detection + send self-heal), 4-in-1 Composite Bluetooth HID (`Pad`, `K+M`, `Desk` + Consumer Media), non-overlapping Pro layout, and wedged channel recovery. |
 | **Windows XInput & Desktop Bridge** | `DroidPad-XInput-Bridge-win64.exe` (GitHub Release) or [`pc-receiver/Run-DroidPad-XInput-Bridge.bat`](pc-receiver/Run-DroidPad-XInput-Bridge.bat) | Windows 10 / 11 (64-bit) | Bridges **Bluetooth HID** (zero Wi-Fi!) or **Same-Wi-Fi UDP** into a native **Xbox 360 (XInput)** controller + `Select + Start` **Browser Racing (`WASD`/Arrows/Gas/Brake)** & YouTube Nav. Requires [`ViGEmBus`](https://github.com/nefarius/ViGEmBus/releases). |
 
 See [`pc-receiver/README.md`](pc-receiver/README.md) for Windows firewall ports (`UDP 41891` discovery, `UDP 41892` data/rumble) and CLI options.
 
 ---
+
+## What's New in v3.1.1 (HUD Status Sync Fix & Full XInput + Composite Compatibility)
+
+- **Fixed Top HUD Indicator Showing `BT • Ready to Pair` While Connected (`HidGamepadService`, `HidStateMachine`, `GamepadActivity`, `GamepadCanvasView`):**
+  - `findConnectedHidDeviceOnProxy()` now checks both `proxy.connectedDevices` and `bondedDevices` via `proxy.getConnectionState(...)` so MediaTek/OEM Bluetooth stacks never drop live connected hosts from UI status.
+  - `hzTicker` now compares full HUD state signatures (`state`, `deviceAddress`, `transportMode`, `wifiState`, `hidInputMode`) so status transitions always update the HUD even at `0 Hz` idle.
+  - Sending reports while UI temporarily says `READY` (`shouldSelfHealBtConnectionOnSend`) immediately triggers throttled OS reconciliation, and returning/focusing `GamepadActivity` calls `syncConnectionStateNow()`.
+- **Auto-Dependency PC XInput Launcher ([Run-DroidPad-XInput-Bridge.bat](pc-receiver/Run-DroidPad-XInput-Bridge.bat)):** Automatically installs `vgamepad` when missing so running `Run-DroidPad-XInput-Bridge.bat` (with `ViGEmBus`) instantly turns DroidPad's Bluetooth HID into a native **Xbox 360 (`xinput1_4.dll` + `Windows.Gaming.Input.Gamepad`)** controller for **Minecraft for Windows (Bedrock)**, **`standard` Browser Gamepad API ports**, and **all Xbox-only PC games**.
 
 ## What's New in v3.1.0 (Universal 4-in-1 Composite Bluetooth HID — Works Everywhere Without Extra Setup)
 

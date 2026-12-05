@@ -426,4 +426,44 @@ class HidStateMachineTest {
             )
         )
     }
+
+    @Test
+    fun shouldSelfHealBtConnectionOnSend_triggersOnlyWhenBtNotConnectedOutsideCooldown() {
+        assertTrue(
+            HidStateMachine.shouldSelfHealBtConnectionOnSend(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                currentState = HidConnectionState.READY,
+                hasActiveDevice = false,
+                pendingReregister = false,
+                cooldownActive = false
+            )
+        )
+        assertTrue(
+            HidStateMachine.shouldSelfHealBtConnectionOnSend(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                currentState = HidConnectionState.CONNECTED,
+                hasActiveDevice = false,
+                pendingReregister = false,
+                cooldownActive = false
+            )
+        )
+        assertFalse(
+            HidStateMachine.shouldSelfHealBtConnectionOnSend(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                currentState = HidConnectionState.CONNECTED,
+                hasActiveDevice = true,
+                pendingReregister = false,
+                cooldownActive = false
+            )
+        )
+        assertFalse(
+            HidStateMachine.shouldSelfHealBtConnectionOnSend(
+                transportMode = com.ismeetpandey.droidpad.hid.TransportMode.BLUETOOTH_HID,
+                currentState = HidConnectionState.READY,
+                hasActiveDevice = false,
+                pendingReregister = false,
+                cooldownActive = true
+            )
+        )
+    }
 }

@@ -274,6 +274,7 @@ class GamepadActivity : Activity(), SensorEventListener {
             ) {
                 svc.startWifiDiscovery()
             }
+            svc.syncConnectionStateNow()
             snapshotListener(svc.getSnapshot())
         }
 
@@ -286,6 +287,7 @@ class GamepadActivity : Activity(), SensorEventListener {
         if (hasFocus) {
             enableImmersiveMode()
             registerGyroSensorIfNeeded()
+            hidService?.takeIf { it.isAlive() }?.syncConnectionStateNow()
         } else {
             unregisterGyroSensor()
             clearExternalInputs()

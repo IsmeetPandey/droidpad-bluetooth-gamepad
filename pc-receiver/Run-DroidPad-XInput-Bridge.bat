@@ -56,6 +56,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
+python -c "import vgamepad" >nul 2>&1
+if errorlevel 1 (
+    echo [INFO] Installing vgamepad for virtual Xbox 360 XInput support...
+    python -m pip install -r requirements.txt
+)
+
 echo [INFO] Launching python receiver.py ...
 python receiver.py %*
 pause
