@@ -79,9 +79,9 @@ class HidGamepadService : Service() {
         private const val PROBE_WINDOW_MS = 4000L
         private const val WIFI_TIMEOUT_MS = 8000L
         private const val PROXY_TIMEOUT_MS = 3000L
-        private const val REGISTER_TIMEOUT_MS = 2500L
+        private const val REGISTER_TIMEOUT_MS = 4500L
         private const val CONNECT_TIMEOUT_MS = 6500L
-        private const val REREGISTER_TIMEOUT_MS = 1800L
+        private const val REREGISTER_TIMEOUT_MS = 2500L
         private const val ASYNC_RENAME_VERIFY_DELAY_MS = 1200L
         private const val FRESH_BT_BOOT_WINDOW_MS = 3200L
         private const val PROXY_RETRY_DELAY_MS = 500L
@@ -698,19 +698,44 @@ class HidGamepadService : Service() {
                             val devAddr = device?.address
                             val activeAddr = activeDevice?.address
                             val smAddr = stateMachine.connectedDeviceAddress
+                            val wasConnecting = stateMachine.state == HidConnectionState.CONNECTING
                             val matchesTarget =
                                 devAddr == null || devAddr == activeAddr || devAddr == smAddr
+                            var coldRetryAddr: String? = null
                             if (matchesTarget) {
                                 cancelPendingConnectTimeoutLocked()
                                 hasDispatchedBtOnce = false
                                 activeDevice = null
                                 resetLastReportBuffer()
+                                if (wasConnecting &&
+                                    !coldConnectRetryUsed &&
+                                    !suppressAutoReconnect &&
+                                    devAddr != null &&
+                                    isAppRegistered &&
+                                    !pendingReregister &&
+                                    transportMode == TransportMode.BLUETOOTH_HID
+                                ) {
+                                    coldConnectRetryUsed = true
+                                    coldRetryAddr = devAddr
+                                }
                                 stateMachine.onDeviceConnectionChanged(
                                     device?.safeName(),
                                     devAddr,
                                     connected = false
                                 )
                                 changed = true
+                            }
+                            if (coldRetryAddr != null && !isDestroyed) {
+                                val retryTarget = coldRetryAddr!!
+                                try {
+                                    btExecutor.schedule({
+                                        if (!isDestroyed && hasBluetoothConnectPermission()) {
+                                            connectDeviceOnBtExecutor(retryTarget)
+                                        }
+                                    }, COLD_CONNECT_RETRY_DELAY_MS, TimeUnit.MILLISECONDS)
+                                } catch (_: RejectedExecutionException) {
+                                    // Service shutting down.
+                                }
                             }
                         }
                         else -> Unit
@@ -1984,16 +2009,20 @@ class HidGamepadService : Service() {
             }
 
             if (!isAppRegistered || pendingReregister) {
+                pendingAutoBtAddress = address
+                desiredAutoBtAddress = address
                 Log.d(
                     TAG,
-                    "Ignoring connectDevice($address): app not registered (registered=$isAppRegistered, pendingReregister=$pendingReregister)"
+                    "Queuing connectDevice($address): app registering (registered=$isAppRegistered, pendingReregister=$pendingReregister)"
                 )
                 return
             }
 
             proxy = hidProxy
             if (proxy == null) {
-                Log.d(TAG, "Ignoring connectDevice($address): HID proxy not ready")
+                pendingAutoBtAddress = address
+                desiredAutoBtAddress = address
+                Log.d(TAG, "Queuing connectDevice($address): HID proxy not ready")
                 return
             }
 
@@ -2833,13 +2862,11 @@ class HidGamepadService : Service() {
             schedulePendingRegisterTimeoutLocked()
         }
 
-        applyControllerBtIdentityOnBtExecutor()
-
         val sdp = BluetoothHidDeviceAppSdpSettings(
             profile.sdpName,
             profile.sdpDescription,
             profile.sdpProvider,
-            BluetoothHidDevice.SUBCLASS1_COMBO,
+            BluetoothHidDevice.SUBCLASS2_GAMEPAD,
             HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
         )
         val qosOut = if (nullQosAttempt) {
@@ -2860,6 +2887,9 @@ class HidGamepadService : Service() {
             false
         }
         recordTrace("HID_REG", "registerApp(nullQos=$nullQosAttempt, profile=${profile.id}) -> $started")
+        if (started) {
+            applyControllerBtIdentityOnBtExecutor()
+        }
         if (!started) {
             var retryWithAlternateQos = false
             synchronized(stateLock) {
