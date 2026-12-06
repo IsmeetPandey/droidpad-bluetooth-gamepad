@@ -892,9 +892,9 @@ class HidGamepadService : Service() {
             context = this,
             onRumbleReceived = { rumble ->
                 if (!isDestroyed) {
-                    var transitioned: Boolean
+                    val transitioned: Boolean
                     var rumbleChanged = false
-                    var shouldVibrate = false
+                    val shouldVibrate: Boolean
                     synchronized(stateLock) {
                         val prev = wifiStateMachine.state
                         val next = wifiStateMachine.onAckReceived(SystemClock.elapsedRealtime())

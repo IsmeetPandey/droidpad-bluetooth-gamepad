@@ -247,30 +247,12 @@ class MainActivity : Activity() {
         if (openSettings) {
             allowInitialBtAutoReconnect = false
         }
-        if (shouldAutoLaunchToController(openSettings)) {
-            startActivity(
-                Intent(this, GamepadActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            )
-            finish()
-            return
-        }
 
         setContentView(R.layout.activity_main)
         bindViews()
         setupControls()
         syncUiFromPrefs()
         startAndBindHidService()
-    }
-
-    private fun shouldAutoLaunchToController(openSettings: Boolean): Boolean {
-        val snap = hidService?.getSnapshot() ?: return false
-        if (!prefs.instantLaunchEnabled || openSettings || !canStartActiveTransport()) return false
-        return LaunchFlowDecider.canOpenController(
-            transportMode = snap.transportMode,
-            hidState = snap.state,
-            wifiState = snap.wifiState
-        )
     }
 
     private fun ensureLiveHidServiceBound() {

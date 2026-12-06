@@ -68,6 +68,28 @@ class TouchAndBtOptimizationTest {
                 elapsedNanos = 500_000L
             )
         )
+        assertTrue(
+            BtReportPacer.shouldDispatch(
+                prevBytes = r2Pressed,
+                nextBytes = neutral,
+                elapsedNanos = 500_000L
+            )
+        )
+        val l2Pressed = neutral.copyOf().apply { this[8] = 200.toByte() }
+        assertTrue(
+            BtReportPacer.shouldDispatch(
+                prevBytes = neutral,
+                nextBytes = l2Pressed,
+                elapsedNanos = 500_000L
+            )
+        )
+        assertFalse(
+            BtReportPacer.shouldDispatch(
+                prevBytes = l2Pressed,
+                nextBytes = l2Pressed.copyOf(),
+                elapsedNanos = 20_000_000L
+            )
+        )
     }
 
     @Test

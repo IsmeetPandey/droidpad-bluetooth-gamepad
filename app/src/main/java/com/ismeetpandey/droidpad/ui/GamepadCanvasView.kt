@@ -1475,11 +1475,16 @@ class GamepadCanvasView @JvmOverloads constructor(
             return
         }
 
-        if (leftTriggerRect.contains(x, y)) {
+        val trigPad = unitSize * 0.10f
+        if (x in (leftTriggerRect.left - trigPad)..(leftTriggerRect.right + trigPad) &&
+            y in (leftTriggerRect.top - trigPad)..(leftTriggerRect.bottom + trigPad)
+        ) {
             hitZone = ZONE_ANALOG_LEFT
             return
         }
-        if (rightTriggerRect.contains(x, y)) {
+        if (x in (rightTriggerRect.left - trigPad)..(rightTriggerRect.right + trigPad) &&
+            y in (rightTriggerRect.top - trigPad)..(rightTriggerRect.bottom + trigPad)
+        ) {
             hitZone = ZONE_ANALOG_RIGHT
             return
         }
