@@ -1583,7 +1583,7 @@ class GamepadCanvasView @JvmOverloads constructor(
         }
         val dragSpan = max(rect.height(), unitSize * 1.9f)
         val deltaDown = (y - pointerDownY[slot]).coerceAtLeast(0f)
-        return (1.0f - (deltaDown / dragSpan) * 0.95f).coerceIn(0.05f, 1.0f)
+        return (1.0f - (deltaDown / dragSpan) * 0.45f).coerceIn(0.55f, 1.0f)
     }
 
     private fun handlePointerMove(slot: Int) {

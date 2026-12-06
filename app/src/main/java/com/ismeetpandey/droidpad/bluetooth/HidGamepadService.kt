@@ -2381,7 +2381,6 @@ class HidGamepadService : Service() {
             }
         }
         mainHandler.removeCallbacks(btTrailingFlushRunnable)
-        lastBtDispatchNanos = nowNanos
 
         // Send a fresh immutable copy over Binder IPC so concurrent input frames cannot alias
         val payloadCopy = txBuffer.copyOf(HidDescriptors.REPORT_BYTE_LENGTH)
@@ -2391,6 +2390,7 @@ class HidGamepadService : Service() {
             false
         }
         if (sent) {
+            lastBtDispatchNanos = nowNanos
             synchronized(lastReportLock) {
                 System.arraycopy(payloadCopy, 0, lastReportBuffer, 0, HidDescriptors.REPORT_BYTE_LENGTH)
             }
@@ -2438,6 +2438,7 @@ class HidGamepadService : Service() {
             shouldSend = transportMode == TransportMode.BLUETOOTH_HID && stateMachine.canSendReports()
         }
         if (!shouldSend || proxy == null || target == null) return
+        if (hasDispatchedBtOnce && (System.nanoTime() - lastBtDispatchNanos) < 200_000_000L) return
         val payload = synchronized(lastReportLock) {
             lastReportBuffer.copyOf(HidDescriptors.REPORT_BYTE_LENGTH)
         }

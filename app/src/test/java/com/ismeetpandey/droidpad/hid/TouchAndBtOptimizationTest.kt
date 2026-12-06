@@ -58,6 +58,16 @@ class TouchAndBtOptimizationTest {
                 elapsedNanos = 500_000L
             )
         )
+
+        // Analog trigger engage/release (0 <-> non-zero) -> 0ms fast path for instant Sprint/Match-Up
+        val r2Pressed = neutral.copyOf().apply { this[9] = 255.toByte() }
+        assertTrue(
+            BtReportPacer.shouldDispatch(
+                prevBytes = neutral,
+                nextBytes = r2Pressed,
+                elapsedNanos = 500_000L
+            )
+        )
     }
 
     @Test

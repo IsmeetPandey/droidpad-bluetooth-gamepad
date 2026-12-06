@@ -395,7 +395,7 @@ class HidStateMachineTest {
     fun shouldRecoverWedgedBtChannel_detectsSilentSendStallEvenWhileConnected() {
         assertFalse(
             HidStateMachine.shouldRecoverWedgedBtChannel(
-                consecutiveFailures = 7,
+                consecutiveFailures = 15,
                 isProfileConnected = true,
                 recoveryAttempts = 0,
                 cooldownActive = false
@@ -403,7 +403,7 @@ class HidStateMachineTest {
         )
         assertTrue(
             HidStateMachine.shouldRecoverWedgedBtChannel(
-                consecutiveFailures = 8,
+                consecutiveFailures = 16,
                 isProfileConnected = true,
                 recoveryAttempts = 0,
                 cooldownActive = false
@@ -411,7 +411,7 @@ class HidStateMachineTest {
         )
         assertFalse(
             HidStateMachine.shouldRecoverWedgedBtChannel(
-                consecutiveFailures = 8,
+                consecutiveFailures = 16,
                 isProfileConnected = true,
                 recoveryAttempts = HidStateMachine.MAX_WEDGED_RECOVERIES,
                 cooldownActive = false
@@ -419,7 +419,7 @@ class HidStateMachineTest {
         )
         assertFalse(
             HidStateMachine.shouldRecoverWedgedBtChannel(
-                consecutiveFailures = 8,
+                consecutiveFailures = 16,
                 isProfileConnected = true,
                 recoveryAttempts = 0,
                 cooldownActive = true

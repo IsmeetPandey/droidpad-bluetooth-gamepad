@@ -10,7 +10,7 @@ object HidDescriptors {
     const val REPORT_ID_CONSUMER: Int = 4
     const val REPORT_ID: Int = REPORT_ID_GAMEPAD
 
-    const val REPORT_BYTE_LENGTH: Int = 9
+    const val REPORT_BYTE_LENGTH: Int = 10
     const val KEYBOARD_REPORT_BYTE_LENGTH: Int = 8
     const val MOUSE_REPORT_BYTE_LENGTH: Int = 4
     const val CONSUMER_REPORT_BYTE_LENGTH: Int = 2
@@ -83,11 +83,18 @@ object HidDescriptors {
         0x95.toByte(), 0x05.toByte(),                   //   Report Count (5)
         0x81.toByte(), 0x02.toByte(),                   //   Input (Data, Var, Abs)
 
-        // 1-byte constant padding (Byte 8)
-        0x75.toByte(), 0x08.toByte(),       //   Report Size (8)
-        0x95.toByte(), 0x01.toByte(),       //   Report Count (1)
-        0x81.toByte(), 0x03.toByte(),       //   Input (Const, Var, Abs)
-        0xC0.toByte(),                      // End Collection (Gamepad)
+        // 2 Unsigned 8-bit Analog Triggers (Bytes 8..9: Brake = L2/LT, Accelerator = R2/RT, 0..255)
+        0x05.toByte(), 0x02.toByte(),                   //   Usage Page (Simulation Controls)
+        0x09.toByte(), 0xC5.toByte(),                   //   Usage (Brake)
+        0x09.toByte(), 0xC4.toByte(),                   //   Usage (Accelerator)
+        0x15.toByte(), 0x00.toByte(),                   //   Logical Minimum (0)
+        0x26.toByte(), 0xFF.toByte(), 0x00.toByte(),    //   Logical Maximum (255)
+        0x35.toByte(), 0x00.toByte(),                   //   Physical Minimum (0)
+        0x46.toByte(), 0xFF.toByte(), 0x00.toByte(),    //   Physical Maximum (255)
+        0x75.toByte(), 0x08.toByte(),                   //   Report Size (8)
+        0x95.toByte(), 0x02.toByte(),                   //   Report Count (2)
+        0x81.toByte(), 0x02.toByte(),                   //   Input (Data, Var, Abs)
+        0xC0.toByte(),                                  // End Collection (Gamepad)
 
         // === Collection 2: Standard HID Keyboard (Report ID 2) ===
         0x05.toByte(), 0x01.toByte(),       // Usage Page (Generic Desktop)

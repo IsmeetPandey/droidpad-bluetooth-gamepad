@@ -54,7 +54,7 @@ class HidDescriptorsTest {
 
             i += 1 + dataLen
         }
-        assertEquals(72, inputBitsByReportId[HidDescriptors.REPORT_ID_GAMEPAD])
+        assertEquals(80, inputBitsByReportId[HidDescriptors.REPORT_ID_GAMEPAD])
         assertEquals(64, inputBitsByReportId[HidDescriptors.REPORT_ID_KEYBOARD])
         assertEquals(8, outputBitsByReportId[HidDescriptors.REPORT_ID_KEYBOARD])
         assertEquals(32, inputBitsByReportId[HidDescriptors.REPORT_ID_MOUSE])
@@ -66,12 +66,15 @@ class HidDescriptorsTest {
     fun descriptor_usesUnsigned0To254AxesCenteredAt127WithMatchingPhysicalBounds() {
         val d = HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
         var currentReportId = 0
+        var usagePage = 0
         var logicalMin = 0
         var logicalMax = 0
         var physicalMin = 0
         var physicalMax = 0
         var hasCenteredRightStickY = false
         var hasChromiumRightStickY = false
+        var hasBrakeTrigger = false
+        var hasAcceleratorTrigger = false
         var hasUnipolarDataInput = false
         var analogDataFound = false
         var i = 0
@@ -92,19 +95,22 @@ class HidDescriptorsTest {
                 else -> value
             }
 
+            if (type == 1 && tag == 0) usagePage = value            // Usage Page
             if (type == 1 && tag == 8) currentReportId = value      // Report ID
             if (type == 1 && tag == 1) logicalMin = signedValue     // Logical Minimum
             if (type == 1 && tag == 2) logicalMax = signedValue     // Logical Maximum
             if (type == 1 && tag == 3) physicalMin = signedValue    // Physical Minimum
             if (type == 1 && tag == 4) physicalMax = signedValue    // Physical Maximum
             if (currentReportId == HidDescriptors.REPORT_ID_GAMEPAD) {
-                if (type == 2 && tag == 0 && value == 0x35) hasCenteredRightStickY = true // Usage Rz (DirectInput)
-                if (type == 2 && tag == 0 && value == 0x33) hasChromiumRightStickY = true // Usage Rx (Chromium axes[3])
+                if (type == 2 && tag == 0 && usagePage == 0x01 && value == 0x35) hasCenteredRightStickY = true
+                if (type == 2 && tag == 0 && usagePage == 0x01 && value == 0x33) hasChromiumRightStickY = true
+                if (type == 2 && tag == 0 && usagePage == 0x02 && value == 0xC5) hasBrakeTrigger = true
+                if (type == 2 && tag == 0 && usagePage == 0x02 && value == 0xC4) hasAcceleratorTrigger = true
                 if (type == 0 && tag == 8 && (value and 0x01) == 0) { // Input Data
-                    if (logicalMin == 0 && logicalMax == 255) {
+                    if (usagePage == 0x01 && logicalMin == 0 && logicalMax == 255) {
                         hasUnipolarDataInput = true
                     }
-                    if (hasCenteredRightStickY || hasChromiumRightStickY) {
+                    if (usagePage == 0x01 && (hasCenteredRightStickY || hasChromiumRightStickY)) {
                         analogDataFound = true
                         assertEquals("Analog axes must use LogicalMin=0", 0, logicalMin)
                         assertEquals("Analog axes must use LogicalMax=254", 254, logicalMax)
@@ -117,6 +123,8 @@ class HidDescriptorsTest {
         }
         assertTrue("Expected Right Stick Y (Rz)", hasCenteredRightStickY)
         assertTrue("Expected Right Stick Y (Rx for Chromium axes[3])", hasChromiumRightStickY)
+        assertTrue("Expected Simulation Brake (L2) trigger", hasBrakeTrigger)
+        assertTrue("Expected Simulation Accelerator (R2) trigger", hasAcceleratorTrigger)
         assertTrue("Expected analog axis block", analogDataFound)
         assertTrue(
             "0..255 unipolar axis resting at 0 becomes -1.0 (full UP) in Chromium RawInput & DirectInput",

@@ -12,6 +12,7 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
 
     companion object {
         const val STALE_SEND_FAILURE_THRESHOLD = 8
+        const val CONNECTED_SEND_FAILURE_THRESHOLD = 16
         const val MAX_WEDGED_RECOVERIES = 2
 
         fun resolveGetReportReplyId(requestedId: Byte): Byte =
@@ -30,7 +31,7 @@ class HidStateMachine(initialProfile: ControllerProfile = ControllerProfile.UNIV
             recoveryAttempts: Int,
             cooldownActive: Boolean
         ): Boolean =
-            consecutiveFailures >= STALE_SEND_FAILURE_THRESHOLD &&
+            consecutiveFailures >= CONNECTED_SEND_FAILURE_THRESHOLD &&
                 isProfileConnected &&
                 recoveryAttempts < MAX_WEDGED_RECOVERIES &&
                 !cooldownActive
