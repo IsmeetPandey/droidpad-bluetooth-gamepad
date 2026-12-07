@@ -653,29 +653,15 @@ class HidGamepadService : Service() {
                                     devAddr != null &&
                                     devAddr != pendingAddr
                             if (!staleConnectingMismatch) {
-                                if (device != null) {
-                                    promoteConnectedDeviceLocked(device)
+                                val resolvedDevice = device ?: findConnectedHidDeviceOnProxy()
+                                if (resolvedDevice != null) {
+                                    promoteConnectedDeviceLocked(resolvedDevice)
+                                    handshakeTarget = resolvedDevice
+                                    handshakeProxy = hidProxy
+                                    changed = true
                                 } else {
-                                    startedWithBtAlreadyOn = false
-                                    cancelPendingConnectTimeoutLocked()
-                                    cancelPendingRegisterTimeoutLocked()
-                                    isRegistering = false
-                                    isAppRegistered = true
-                                    if (registeredProfile == null) {
-                                        registeredProfile = desiredProfile
-                                    }
-                                    stateMachine.onAppRegistered(true)
-                                    hasDispatchedBtOnce = false
-                                    wedgedRecoveryAttempts = 0
-                                    pendingReconnectAddress = null
-                                    pendingAutoBtAddress = null
-                                    desiredAutoBtAddress = null
-                                    btConsecutiveSendFailures.set(0)
-                                    stateMachine.onDeviceConnectionChanged(null, devAddr, connected = true)
+                                    runOnBtExecutor { reconcileActiveBtDeviceOnBtExecutor() }
                                 }
-                                handshakeTarget = device
-                                handshakeProxy = hidProxy
-                                changed = true
                             }
                         }
                         BluetoothProfile.STATE_CONNECTING -> {
@@ -2467,14 +2453,18 @@ class HidGamepadService : Service() {
             shouldSend = transportMode == TransportMode.BLUETOOTH_HID && stateMachine.canSendReports()
         }
         if (!shouldSend || proxy == null || target == null) return
-        if (hasDispatchedBtOnce && (System.nanoTime() - lastBtDispatchNanos) < 200_000_000L) return
-        val payload = synchronized(lastReportLock) {
-            lastReportBuffer.copyOf(HidDescriptors.REPORT_BYTE_LENGTH)
-        }
-        val sent = try {
-            proxy.sendReport(target, HidDescriptors.REPORT_ID, payload)
-        } catch (_: SecurityException) {
-            false
+        val sent = synchronized(reportLock) {
+            if (hasDispatchedBtOnce && (System.nanoTime() - lastBtDispatchNanos) < 200_000_000L) {
+                return
+            }
+            val payload = synchronized(lastReportLock) {
+                lastReportBuffer.copyOf(HidDescriptors.REPORT_BYTE_LENGTH)
+            }
+            try {
+                proxy.sendReport(target, HidDescriptors.REPORT_ID, payload)
+            } catch (_: SecurityException) {
+                false
+            }
         }
         if (sent) {
             btConsecutiveSendFailures.set(0)
@@ -2596,9 +2586,11 @@ class HidGamepadService : Service() {
         if (!hasBluetoothConnectPermission()) return
         try {
             proxy.sendReport(target, HidDescriptors.REPORT_ID, emptyReportBytes)
-            proxy.sendReport(target, HidDescriptors.REPORT_ID_KEYBOARD, ByteArray(HidDescriptors.KEYBOARD_REPORT_BYTE_LENGTH))
-            proxy.sendReport(target, HidDescriptors.REPORT_ID_MOUSE, ByteArray(HidDescriptors.MOUSE_REPORT_BYTE_LENGTH))
-            proxy.sendReport(target, HidDescriptors.REPORT_ID_CONSUMER, ByteArray(HidDescriptors.CONSUMER_REPORT_BYTE_LENGTH))
+            if (hidInputMode != HidInputMode.GAMEPAD) {
+                proxy.sendReport(target, HidDescriptors.REPORT_ID_KEYBOARD, ByteArray(HidDescriptors.KEYBOARD_REPORT_BYTE_LENGTH))
+                proxy.sendReport(target, HidDescriptors.REPORT_ID_MOUSE, ByteArray(HidDescriptors.MOUSE_REPORT_BYTE_LENGTH))
+                proxy.sendReport(target, HidDescriptors.REPORT_ID_CONSUMER, ByteArray(HidDescriptors.CONSUMER_REPORT_BYTE_LENGTH))
+            }
         } catch (_: SecurityException) {
             // Permission revoked mid-disconnect; ignore safely.
         }
@@ -2866,7 +2858,7 @@ class HidGamepadService : Service() {
             profile.sdpName,
             profile.sdpDescription,
             profile.sdpProvider,
-            BluetoothHidDevice.SUBCLASS2_GAMEPAD,
+            BluetoothHidDevice.SUBCLASS1_COMBO,
             HidDescriptors.GAMEPAD_REPORT_DESCRIPTOR
         )
         val qosOut = if (nullQosAttempt) {

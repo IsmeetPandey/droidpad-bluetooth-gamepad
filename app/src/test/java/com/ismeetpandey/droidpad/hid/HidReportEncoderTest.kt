@@ -7,8 +7,8 @@ import org.junit.Test
 class HidReportEncoderTest {
 
     @Test
-    fun emptyReport_hasNeutralHatCentered127AxesAndZeroTriggers() {
-        val expected = byteArrayOf(0, 0, 8, 127, 127, 127, 127, 127, 0, 0)
+    fun emptyReport_hasNeutralHatAndCentered127AxesWithZeroPadding() {
+        val expected = byteArrayOf(0, 0, 8, 127, 127, 127, 127, 127, 0)
         assertArrayEquals(expected, HidReportEncoder.emptyReport())
         assertArrayEquals(expected, HidReportEncoder.encode(GamepadState()))
     }
@@ -21,7 +21,7 @@ class HidReportEncoderTest {
             (1 shl GamepadButtons.BIT_HOME)
         val report = HidReportEncoder.encode(GamepadState(buttonsMask = mask))
 
-        assertEquals(10, report.size)
+        assertEquals(9, report.size)
         assertEquals((0x01 or 0x20).toByte(), report[0]) // bits 0 and 5
         assertEquals((0x02 or 0x10).toByte(), report[1]) // bits 9 (1) and 12 (4)
     }
@@ -53,8 +53,7 @@ class HidReportEncoderTest {
         assertEquals(191, report[5].toInt() and 0xFF) // +0.5f -> 191 (127 + round(63.5))
         assertEquals(64, report[6].toInt() and 0xFF)  // -0.5f -> 64 (127 - 63) Rz
         assertEquals(64, report[7].toInt() and 0xFF)  // -0.5f -> 64 Rx mirror for Chromium axes[3]
-        assertEquals(255, report[8].toInt() and 0xFF) // L2 Brake 1.0f -> 255
-        assertEquals(128, report[9].toInt() and 0xFF) // R2 Accelerator 0.5f -> 128
+        assertEquals(0, report[8].toInt() and 0xFF)   // Const zero padding
     }
 
     @Test

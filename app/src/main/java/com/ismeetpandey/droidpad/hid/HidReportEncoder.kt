@@ -7,7 +7,7 @@ import kotlin.math.hypot
  */
 object HidReportEncoder {
 
-    /** Returns a neutral 10-byte report with all buttons released, hat neutral (`8`), centered `127` axes, and `0` triggers. */
+    /** Returns a neutral 9-byte report with all buttons released, hat neutral (`8`), and centered `127` axes. */
     fun emptyReport(): ByteArray = byteArrayOf(
         0,
         0,
@@ -17,7 +17,6 @@ object HidReportEncoder {
         HidDescriptors.AXIS_NEUTRAL_BYTE,
         HidDescriptors.AXIS_NEUTRAL_BYTE,
         HidDescriptors.AXIS_NEUTRAL_BYTE,
-        0,
         0
     )
 
@@ -43,8 +42,7 @@ object HidReportEncoder {
         encodeAxisPairInto(state.leftX, state.leftY, deadzone, dest, 3)
         encodeAxisPairInto(state.rightX, state.rightY, deadzone, dest, 5)
         dest[7] = dest[6] // Signed -127..127 Rx mirror of Right Stick Y for Chromium RawInput axes[3]
-        dest[8] = InputMath.floatTriggerToUnsignedByte(state.leftTrigger)
-        dest[9] = InputMath.floatTriggerToUnsignedByte(state.rightTrigger)
+        dest[8] = 0
     }
 
     private fun encodeAxisPairInto(
